@@ -1,4 +1,5 @@
 const { db } = require('../configs/firebase-init');
+const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 const { logger } = require('../utils/Logger');
 
 const getGlobalSettings = async (_body, callback) => {
@@ -45,6 +46,16 @@ const updateGlobalSettings = async (body, callback) => {
         // Support isRegistrationEnabled
         if (body.isRegistrationEnabled !== undefined) {
             updatePayload.isRegistrationEnabled = body.isRegistrationEnabled;
+        }
+
+        const noticeFields = { registrationClosedHeading: 120, registrationClosedMessage: 2000 };
+        for (const [field, maxLength] of Object.entries(noticeFields)) {
+            const value = body[field];
+            if (value === undefined) continue;
+            if (typeof value !== 'string' || value.length > maxLength) {
+                return callback(new AppError(`${field} must be text of up to ${maxLength} characters.`, 400));
+            }
+            updatePayload[field] = value.trim();
         }
 
         // Support video penalty configs
