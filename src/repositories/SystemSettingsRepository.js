@@ -48,7 +48,20 @@ const updateGlobalSettings = async (body, callback) => {
             updatePayload.isRegistrationEnabled = body.isRegistrationEnabled;
         }
 
-        const noticeFields = { registrationClosedHeading: 120, registrationClosedMessage: 2000 };
+        if (body.homePopupEnabled !== undefined) {
+            if (typeof body.homePopupEnabled !== 'boolean') {
+                return callback(new AppError('Homepage popup visibility must be true or false.', 400));
+            }
+            updatePayload.homePopupEnabled = body.homePopupEnabled;
+        }
+
+        const noticeFields = {
+            registrationClosedHeading: 120,
+            registrationClosedMessage: 2000,
+            homePopupHeading: 120,
+            homePopupMessage: 2000,
+            homePopupButtonLabel: 60,
+        };
         for (const [field, maxLength] of Object.entries(noticeFields)) {
             const value = body[field];
             if (value === undefined) continue;

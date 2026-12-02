@@ -127,8 +127,11 @@ router.post('/public-ticket/admin/redemption/attendance/mark-present', requireTi
 // --- System Settings ---
 router.get('/systemSettings/global', SystemSettingsController.getGlobalSettings);
 router.post('/systemSettings/global', (req, res, next) => {
-    const { registrationClosedHeading, registrationClosedMessage } = req.body || {};
-    if (registrationClosedHeading !== undefined || registrationClosedMessage !== undefined) {
+    const adminFields = [
+        'registrationClosedHeading', 'registrationClosedMessage',
+        'homePopupEnabled', 'homePopupHeading', 'homePopupMessage', 'homePopupButtonLabel',
+    ];
+    if (adminFields.some((field) => req.body?.[field] !== undefined)) {
         return requireTicketingAdmin(req, res, next);
     }
     return next();
