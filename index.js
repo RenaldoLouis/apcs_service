@@ -14,6 +14,7 @@ const { startPublicTicketSweeper } = require('./src/jobs/PublicTicketSweeper.js'
 const { startPublicTicketPaymentRecovery } = require('./src/jobs/PublicTicketPaymentRecoveryJob.js')
 const { startJuryDeadlineReminder } = require('./src/jobs/JuryDeadlineReminder.js')
 const { startGroupAnnouncementEmailWorker } = require('./src/jobs/GroupAnnouncementEmailWorker')
+const { startTicketAnnouncementWorker } = require('./src/jobs/TicketAnnouncementWorker')
 
 app.use(cors())
 app.set('trust proxy', 1) // Required for express-rate-limit when behind reverse proxies (like cPanel)
@@ -53,6 +54,7 @@ startPublicTicketSweeper()
 startPublicTicketPaymentRecovery()
 startJuryDeadlineReminder()
 startGroupAnnouncementEmailWorker()
+startTicketAnnouncementWorker()
 
 app.listen(port, () => {
     console.log(`App running on port ${port}.`)

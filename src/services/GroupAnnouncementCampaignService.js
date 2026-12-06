@@ -302,4 +302,4 @@ function createCampaignService({ db, resolveArtifact, readRecipients, renderMess
     return { status, latest, snapshotRecipients, recordDummy, start, resend, sendToAddress, processOne, processDue, workerEnabled };
 }
 
-module.exports = { createCampaignService, recipientsHash, campaignId, hash, LEASE_MS };
+module.exports = { createCampaignService, recipientsHash, campaignId, hash, isSingleRecipientEmail, LEASE_MS };

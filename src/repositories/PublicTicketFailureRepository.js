@@ -205,6 +205,7 @@ const recordCancellationResult = async (bookingId, field, status) => {
         if (!snapshot.exists) return;
         const booking = snapshot.data();
         if (booking.paymentStatus === 'PAID' || booking.paymentStatus === 'paid' || booking.paymentStatus === 'expired') return;
+        if (booking[field]?.invoiceCancellationStatus === 'canceled') return;
         transaction.update(bookingRef, { [field]: { ...(booking[field] || {}), invoiceCancellationStatus: status } });
     });
 };

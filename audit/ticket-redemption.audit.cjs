@@ -172,6 +172,19 @@ test('REDEMPTION: detail shows the current linked registrant note for a guest bo
     assert.equal((await f.repo.detail(input)).registrantNote, '');
 });
 
+test('REDEMPTION: detail shows the saved registrant award with the historical award fallback', async () => {
+    const f = setup();
+    f.seed('Registrants2025/winner', { eventId: 'APCS2025', finalAward: ' Diamond ', achievement: 'Gold' });
+    assert.equal((await f.repo.detail(input)).registrantAward, 'Diamond');
+    const registration = f.records.get('Registrants2025/winner');
+    delete registration.finalAward;
+    assert.equal((await f.repo.detail(input)).registrantAward, 'Gold');
+    registration.eventId = input.eventId;
+    assert.equal((await f.repo.detail(input)).registrantAward, '');
+    registration.finalAward = 'Silver';
+    assert.equal((await f.repo.detail(input)).registrantAward, 'Silver');
+});
+
 test('REDEMPTION: direct orchestra respects purchased categories and free seating without a registrant', async () => {
     const f = setup();
     Object.assign(f.records.get('publicBookings/order-1'), { bookingType: 'public_orchestra', isOrchestra: true,
@@ -180,6 +193,7 @@ test('REDEMPTION: direct orchestra respects purchased categories and free seatin
     const detail = await f.repo.detail(input);
     assert.equal(detail.bookingAdminNote, 'Imported booking note\nSecond line');
     assert.equal(detail.registrantNote, '');
+    assert.equal(detail.registrantAward, '');
     assert.equal(detail.allowances.length, 1); assert.equal(detail.allowances[0].channel, 'orchestra');
     await f.repo.claim(await f.request('orchestra', { presto: 3, allegro: 1 }), actor);
     assert.equal((await f.allowance('orchestra')).remaining.allegro, 1);
@@ -311,7 +325,7 @@ test('PERFORMER ATTENDANCE: individual roster members without paid bookings can 
     assert.equal((await attendance.list({ eventId })).attendance.length, 1);
 });
 
-test('PERFORMER ATTENDANCE: roster search continues after a page with no matches', async () => {
+test('PERFORMER ATTENDANCE: roster search skips empty pages while unfiltered browsing stays paginated', async () => {
     const f = setup();
     const attendance = f.load('src/repositories/PerformerAttendanceRepository.js');
     const eventId = input.eventId;
@@ -320,12 +334,12 @@ test('PERFORMER ATTENDANCE: roster search continues after a page with no matches
     }
     f.seed('Registrants2025/late', { eventId, performers: ['Late Student'] });
     const query = { eventId, search: 'late student' };
-    const first = await attendance.candidates(query);
-    assert.equal(first.performers.length, 0);
-    assert.ok(first.nextCursor);
-    const second = await attendance.candidates({ ...query, cursor: first.nextCursor });
-    assert.deepEqual(Array.from(second.performers, person => person.name), ['Late Student']);
-    assert.equal(second.nextCursor, null);
+    const browsing = await attendance.candidates({ eventId });
+    assert.equal(browsing.performers.length, 25);
+    assert.ok(browsing.nextCursor);
+    const result = await attendance.candidates(query);
+    assert.deepEqual(Array.from(result.performers, person => person.name), ['Late Student']);
+    assert.equal(result.nextCursor, null);
 });
 
 test('REDEMPTION: zero, negative, fractional, excess and forged tier quantities are rejected atomically', async () => {
@@ -395,6 +409,76 @@ test('REDEMPTION: search finds later pages, respects event and excludes archived
     assert.equal(second.bookings.length, 1); assert.equal(second.bookings[0].id, 'b-0510'); assert.equal(second.nextCursor, null);
     f.records.get('publicBookings/b-0510').paymentStatus = 'archived_test';
     assert.equal((await f.repo.list({ eventId: input.eventId, search: 'late buyer', cursor: first.nextCursor })).bookings.length, 0);
+});
+
+test('REDEMPTION: unredeemed ticket filters include partial claims and continue across pages', async () => {
+    const f = setup();
+    const booking = f.records.get('publicBookings/order-1');
+    await f.repo.claim(await f.request('performance', { presto: 3, allegro: 2 }), actor);
+    await f.repo.claim(await f.request('orchestra', { orchestra: 2 }), actor);
+    f.seed('publicBookings/unpaid', { ...booking, paymentStatus: 'pending' });
+    f.seed('publicBookings/direct', { ...booking, bookingType: 'public_orchestra', registrantId: '', seatingMode: 'free' });
+    f.seed('publicBookings/performance', { ...booking, paymentStatus: 'paid', orchestraAttendanceTickets: 0 });
+    const list = (unredeemedChannel, options = {}) => f.repo.list({ eventId: input.eventId, unredeemedChannel, ...options });
+    const ids = result => Array.from(result.bookings, row => row.id);
+    assert.deepEqual(ids(await list('performance')), ['performance']);
+    assert.deepEqual(ids(await list('orchestra')), ['direct', 'order-1']);
+    assert.deepEqual(ids(await list('orchestra', { search: 'order-1' })), ['order-1']);
+    await assert.rejects(list('performers'), /Invalid unredeemed ticket filter/);
+
+    for (let index = 0; index < 530; index++) {
+        f.seed('publicBookings/b-' + String(index).padStart(4, '0'), {
+            ...booking, orchestraAttendanceTickets: index < 500 ? 0 : 5,
+        });
+    }
+    const first = await list('orchestra');
+    assert.equal(first.scanned, 500);
+    assert.deepEqual(ids(first), []);
+    const second = await list('orchestra', { cursor: first.nextCursor });
+    const third = await list('orchestra', { cursor: second.nextCursor });
+    assert.equal(second.bookings.length, 25);
+    assert.deepEqual(ids(third), ['b-0525', 'b-0526', 'b-0527', 'b-0528', 'b-0529', 'direct', 'order-1']);
+    assert.equal(third.nextCursor, null);
+});
+
+test('REDEMPTION: redeemed filters and counts use paid, fully redeemed bookings in the requested channel', async () => {
+    const f = setup();
+    const booking = f.records.get('publicBookings/order-1');
+    await f.repo.claim(await f.request('performance', { presto: 3, allegro: 2 }), actor);
+    await f.repo.claim(await f.request('orchestra', { orchestra: 2 }), actor);
+    const filters = { eventId: input.eventId, purchasedDate: booking.date, search: 'buyer' };
+    const ids = result => Array.from(result.bookings, row => row.id);
+    assert.deepEqual(ids(await f.repo.list({ ...filters, redeemedChannel: 'performance' })), ['order-1']);
+    assert.deepEqual(ids(await f.repo.list({ ...filters, redeemedChannel: 'orchestra' })), []);
+    await f.repo.claim(await f.request('orchestra', { orchestra: 3 }), actor);
+    assert.deepEqual(ids(await f.repo.list({ ...filters, redeemedChannel: 'orchestra' })), ['order-1']);
+    assert.equal((await f.repo.list({ ...filters, redeemedChannel: 'orchestra', countOnly: true })).matchedCount, 1);
+    for (let index = 0; index < 510; index++) {
+        f.seed('publicBookings/b-' + String(index).padStart(4, '0'), { ...booking });
+    }
+    const first = await f.repo.list({ ...filters, countOnly: true });
+    const second = await f.repo.list({ ...filters, countOnly: true, cursor: first.nextCursor });
+    assert.equal(first.matchedCount, 500);
+    assert.equal(second.matchedCount, 11);
+    assert.equal(second.nextCursor, null);
+    assert.equal((await f.repo.list({ ...filters, unredeemedChannel: 'orchestra', countOnly: true })).matchedCount, 500);
+    await assert.rejects(f.repo.list({ ...filters, redeemedChannel: 'performers' }), /Invalid redeemed ticket filter/);
+});
+
+test('REDEMPTION: purchased date includes all times and combines with search and channel filters', async () => {
+    const f = setup();
+    const booking = f.records.get('publicBookings/order-1');
+    const purchasedDate = '2026-11-14';
+    f.seed('publicBookings/am', { ...booking, date: purchasedDate, session: '09:00-10:00' });
+    f.seed('publicBookings/pm', { ...booking, date: purchasedDate, session: '19:30-21:45',
+        bookingType: 'public_orchestra', seatingMode: 'free', registrantId: '' });
+    f.seed('publicBookings/other', { ...booking, date: '2026-11-15' });
+    const list = (filters = {}) => f.repo.list({ eventId: input.eventId, purchasedDate, ...filters });
+    const ids = result => Array.from(result.bookings, row => row.id);
+    assert.deepEqual(ids(await list()), ['am', 'pm']);
+    assert.deepEqual(ids(await list({ search: 'am', unredeemedChannel: 'performance' })), ['am']);
+    assert.deepEqual(ids(await list({ cursor: 'am' })), ['pm']);
+    await assert.rejects(list({ purchasedDate: '2026-02-30' }), /valid purchased session date/);
 });
 
 test('REDEMPTION: every API route uses admin middleware; fallback rules cannot authorize client writes', () => {

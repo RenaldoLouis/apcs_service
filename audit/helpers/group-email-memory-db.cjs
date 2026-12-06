@@ -12,10 +12,11 @@ function memoryDb(records = new Map()) {
     }
     function collection(name, filters = [], maximum = Infinity) {
         return { doc: id => doc(`${name}/${id}`), where: (field, operator, value) => {
-            assert.equal(operator, '=='); return collection(name, [...filters, [field, value]], maximum);
-        }, limit: value => collection(name, filters, value), get: async () => ({ docs: [...records]
+            assert.ok(['==', 'in'].includes(operator));
+            return collection(name, [...filters, [field, operator, value]], maximum);
+        }, select: () => collection(name, filters, maximum), limit: value => collection(name, filters, value), get: async () => ({ docs: [...records]
             .filter(([key, data]) => key.startsWith(`${name}/`) && key.slice(name.length + 1).indexOf('/') < 0
-                && filters.every(([field, value]) => data[field] === value))
+                && filters.every(([field, operator, value]) => operator === 'in' ? value.includes(data[field]) : data[field] === value))
             .slice(0, maximum).map(([key]) => snapshot(key)) }) };
     }
     const db = { collection, commitHook: null, runTransaction: operation => {

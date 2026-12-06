@@ -6,6 +6,8 @@ const ADMIN_RELEASE_REASONS = new Set([
     'customer_declined',
     'no_response_after_one_hour',
     'manual_payment_unpaid',
+    'staff_canceled',
+    'staff_canceled_locally',
 ]);
 const ADMIN_NO_RESPONSE_WAIT_MS = 60 * 60 * 1000;
 
@@ -32,7 +34,7 @@ const releasePublicTicketBooking = async (bookingId, options = {}, actor = {}) =
     const paymentStatus = String(booking.paymentStatus || '').toLowerCase();
     if (paymentStatus === 'paid') {
         throw adminReleaseError(
-            'A paid booking can never be canceled from Seat Occupancy.',
+            'A paid booking cannot be canceled.',
             409,
             'PAID_BOOKING',
         );
@@ -49,6 +51,14 @@ const releasePublicTicketBooking = async (bookingId, options = {}, actor = {}) =
             'This failed booking has already been reconciled.',
             409,
             'BOOKING_ALREADY_RECONCILED',
+        );
+    }
+    const localOnly = reason === 'staff_canceled_locally';
+    if ((reason === 'staff_canceled' || localOnly) && paymentStatus !== 'pending') {
+        throw adminReleaseError(
+            'This booking is no longer pending. Refresh before trying again.',
+            409,
+            'BOOKING_NOT_ELIGIBLE',
         );
     }
     const isManualBooking = booking.paymentMode === 'manual';
@@ -81,6 +91,8 @@ const releasePublicTicketBooking = async (bookingId, options = {}, actor = {}) =
             throw adminReleaseError('Manual booking has an invoice reference. Reconcile before release.', 409, 'BOOKING_INVOICE_CHANGED');
         }
         invoiceCancellationStatus = 'manual_payment_not_received';
+    } else if (localOnly && booking.invoiceId) {
+        invoiceCancellationStatus = 'left_active_by_staff';
     } else if (booking.invoiceId) {
         if (booking[lifecycleField]?.invoiceCancellationStatus !== 'canceled') {
             await PublicTicketFailureRepository.recordCancellationResult(bookingId, lifecycleField, 'pending');
@@ -93,7 +105,7 @@ const releasePublicTicketBooking = async (bookingId, options = {}, actor = {}) =
             if (!canceled) {
                 await PublicTicketFailureRepository.recordCancellationResult(bookingId, lifecycleField, 'failed');
                 throw adminReleaseError(
-                    'Paper.id could not confirm invoice cancellation. The seats remain locked.',
+                    'Paper.id could not confirm invoice cancellation. The booking still holds its inventory.',
                     409,
                     'PAPER_CANCELLATION_FAILED',
                 );
@@ -130,7 +142,7 @@ const releasePublicTicketBooking = async (bookingId, options = {}, actor = {}) =
         expectedPaymentStatus: paymentStatus,
         expectedInvoiceId: booking.invoiceId || null,
         expectedPaymentMode: isManualBooking ? 'manual' : null,
-        expectedInvoiceCancellationStatus: booking.invoiceId ? 'canceled' : null,
+        expectedInvoiceCancellationStatus: booking.invoiceId && !localOnly ? 'canceled' : null,
     });
     if (!released) {
         throw adminReleaseError(

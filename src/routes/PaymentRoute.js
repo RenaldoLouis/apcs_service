@@ -99,6 +99,10 @@ router.post('/public-ticket/booking',         PublicTicketController.createPubli
 router.post('/public-ticket/webhook',         PublicTicketController.handlePublicTicketWebhook);
 router.post('/public-ticket/resend-email',    PublicTicketController.resendPublicTicketEmail);
 router.post('/public-ticket/admin/send-email-to-address', requireTicketingAdmin, PublicTicketController.sendPublicTicketEmailToAddress);
+const TicketAnnouncementController = require('../controllers/TicketAnnouncementController');
+for (const operation of ['preview', 'test', 'queue', 'status']) {
+    router.post(`/public-ticket/admin/announcements/${operation}`, requireTicketingAdmin, TicketAnnouncementController[operation]);
+}
 router.post('/public-ticket/admin/update-buyer-contact', requireTicketingAdmin, PublicTicketController.updatePendingBuyerContact);
 router.post('/public-ticket/admin/import-orchestra', requireTicketingAdmin,
     require('../controllers/OrchestraImportController').importPaidOrchestraBookings);

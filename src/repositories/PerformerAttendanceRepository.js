@@ -51,8 +51,7 @@ async function list({ eventId, search = '' }) {
     return { attendance: rows.sort((a, b) => b.markedAt - a.markedAt) };
 }
 
-async function candidates({ eventId, search = '', cursor }) {
-    validateSearch(eventId, search, cursor);
+async function candidatePage(eventId, terms, cursor) {
     const pageSize = 25;
     const query = db.collection('Registrants2025').where('eventId', '==', eventId)
         .orderBy(documentId()).limit(pageSize);
@@ -60,7 +59,6 @@ async function candidates({ eventId, search = '', cursor }) {
     if (!docs.length) return { performers: [], nextCursor: null };
 
     const nextCursor = docs.length === pageSize ? docs[docs.length - 1].id : null;
-    const terms = normalize(search).split(' ');
     const matchesInPage = docs.flatMap(roster).filter(person => matches(person, terms));
     if (!matchesInPage.length) return { performers: [], nextCursor };
 
@@ -75,6 +73,17 @@ async function candidates({ eventId, search = '', cursor }) {
         performers: people.filter((_, index) => !marked[index].exists),
         nextCursor,
     };
+}
+
+async function candidates({ eventId, search = '', cursor }) {
+    validateSearch(eventId, search, cursor);
+    const terms = normalize(search).split(' ').filter(Boolean);
+    let page = await candidatePage(eventId, terms, cursor);
+    // Keep each request bounded even when the search has no eligible matches.
+    for (let pages = 1; terms.length && pages < 20 && !page.performers.length && page.nextCursor; pages += 1) {
+        page = await candidatePage(eventId, terms, page.nextCursor);
+    }
+    return page;
 }
 
 async function markPresent({ eventId, registrantId, performerId }, actor) {

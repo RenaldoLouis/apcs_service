@@ -628,43 +628,47 @@ test('REGRESSION: the same checkout idempotency key returns one booking and invo
     assert.equal(f.invoices.length, 1);
 });
 
-test('ADMIN RELEASE: a known invoice is canceled before its booking inventory is released', async () => {
-    let canceledInvoiceId = null;
-    const f = fixture({ onCancel: id => { canceledInvoiceId = id; } });
-    f.seat('seat-1', { status: 'locked', lockedByBookingId: 'booking-admin-release' });
-    const event = f.records.get('events/APCS2026');
-    event.orchestraSessions[0].complimentaryClaimed = 1;
-    f.seed('publicBookings/booking-admin-release', {
-        eventId: 'APCS2026', paymentStatus: 'pending', invoiceId: 'invoice-admin-release',
-        selectedSeatIds: ['seat-1'], orchestraSelectedSeatIds: [],
-        physicalSeatKeys: ['APCS2026|V1|2026-11-01_09:00-10:00|A|1'],
-        capacityReservation: { capacityId: 'capacity-1', byTier: { presto: 1 } },
-        complimentaryTickets: 1, orchestraSessionId: 'orch', winnerClaimId: 'claim-1',
-        createdAt: f.timestamp(Date.parse('2026-09-06T03:00:00Z')),
-    });
-    f.seed('ticketSeatOwnership/APCS2026_7CV1_7C2026-11-01_09_3A00-10_3A00_7CA_7C1', {
-        bookingId: 'booking-admin-release', active: true, status: 'locked',
-    });
-    f.seed('ticketCapacity/capacity-1', { reservedByTier: { presto: 1 } });
-    f.seed('winnerOrchestraClaims/claim-1', { bookingId: 'booking-admin-release', active: true });
+for (const localOnly of [false, true]) {
+    test(`ADMIN RELEASE: staff releases inventory before the hold expires (local only: ${localOnly})`, async () => {
+        const reason = localOnly ? 'staff_canceled_locally' : 'staff_canceled';
+        let canceledInvoiceId = null;
+        const f = fixture({ onCancel: id => { canceledInvoiceId = id; } });
+        f.seat('seat-1', { status: 'locked', lockedByBookingId: 'booking-admin-release' });
+        const event = f.records.get('events/APCS2026');
+        event.orchestraSessions[0].complimentaryClaimed = 1;
+        f.seed('publicBookings/booking-admin-release', {
+            eventId: 'APCS2026', paymentStatus: 'pending', invoiceId: 'invoice-admin-release',
+            selectedSeatIds: ['seat-1'], orchestraSelectedSeatIds: [],
+            physicalSeatKeys: ['APCS2026|V1|2026-11-01_09:00-10:00|A|1'],
+            capacityReservation: { capacityId: 'capacity-1', byTier: { presto: 1 } },
+            complimentaryTickets: 1, orchestraSessionId: 'orch', winnerClaimId: 'claim-1',
+            createdAt: f.timestamp(Date.parse('2026-09-06T04:55:00Z')),
+            lockExpiresAt: f.timestamp(Date.parse('2026-09-06T05:25:00Z')),
+        });
+        f.seed('ticketSeatOwnership/APCS2026_7CV1_7C2026-11-01_09_3A00-10_3A00_7CA_7C1', {
+            bookingId: 'booking-admin-release', active: true, status: 'locked',
+        });
+        f.seed('ticketCapacity/capacity-1', { reservedByTier: { presto: 1 } });
+        f.seed('winnerOrchestraClaims/claim-1', { bookingId: 'booking-admin-release', active: true });
 
-    const result = await f.load('src/services/PublicTicketAdminReleaseService.js')
-        .releasePublicTicketBooking('booking-admin-release', {
-            reason: 'customer_declined',
-        }, { uid: 'admin-1', email: 'admin@example.invalid' });
+        const result = await f.load('src/services/PublicTicketAdminReleaseService.js')
+            .releasePublicTicketBooking('booking-admin-release', {
+                reason,
+            }, { uid: 'admin-1', email: 'admin@example.invalid' });
 
-    assert.equal(canceledInvoiceId, 'invoice-admin-release');
-    assert.equal(result.released, true);
-    assert.equal(f.records.get('seatsAPCS2026/seat-1').status, 'available');
-    assert.equal(f.records.get('ticketCapacity/capacity-1').reservedByTier.presto, 0);
-    assert.equal(f.records.get('winnerOrchestraClaims/claim-1').active, false);
-    assert.equal(f.records.get('events/APCS2026').orchestraSessions[0].complimentaryClaimed, 0);
-    const booking = f.records.get('publicBookings/booking-admin-release');
-    assert.equal(booking.paymentStatus, 'expired');
-    assert.equal(booking.expiry.invoiceCancellationStatus, 'canceled');
-    assert.equal(booking.adminRelease.reason, 'customer_declined');
-    assert.equal(booking.adminRelease.releasedByEmail, 'admin@example.invalid');
-});
+        assert.equal(canceledInvoiceId, localOnly ? null : 'invoice-admin-release');
+        assert.equal(result.released, true);
+        assert.equal(f.records.get('seatsAPCS2026/seat-1').status, 'available');
+        assert.equal(f.records.get('ticketCapacity/capacity-1').reservedByTier.presto, 0);
+        assert.equal(f.records.get('winnerOrchestraClaims/claim-1').active, false);
+        assert.equal(f.records.get('events/APCS2026').orchestraSessions[0].complimentaryClaimed, 0);
+        const booking = f.records.get('publicBookings/booking-admin-release');
+        assert.equal(booking.paymentStatus, 'expired');
+        assert.equal(booking.expiry.invoiceCancellationStatus, localOnly ? 'left_active_by_staff' : 'canceled');
+        assert.equal(booking.adminRelease.reason, reason);
+        assert.equal(booking.adminRelease.releasedByEmail, 'admin@example.invalid');
+    });
+}
 
 test('ADMIN RELEASE: an unknown invoice outcome requires explicit Paper verification', async () => {
     const f = fixture();
@@ -843,6 +847,8 @@ test('ADMIN RELEASE: local inventory release is atomic and retries without cance
         'canceled',
     );
 
+    await f.load('src/repositories/PublicTicketFailureRepository.js')
+        .recordCancellationResult('booking-missing-capacity', 'expiry', 'failed');
     f.seed('ticketCapacity/missing-capacity', { reservedByTier: { presto: 1 } });
     const result = await service.releasePublicTicketBooking('booking-missing-capacity', {
         reason: 'customer_declined',
@@ -852,7 +858,7 @@ test('ADMIN RELEASE: local inventory release is atomic and retries without cance
     assert.equal(f.records.get('seatsAPCS2026/seat-1').status, 'available');
 });
 
-test('ADMIN RELEASE: only customer-declined and one-hour no-response reasons are accepted', async () => {
+test('ADMIN RELEASE: unsupported reasons are rejected', async () => {
     const f = fixture();
     f.seed('publicBookings/booking-invalid-reason', {
         eventId: 'APCS2026', paymentStatus: 'failed', selectedSeatIds: [],

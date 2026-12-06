@@ -50,51 +50,100 @@ async function detail(input) {
             history: history.docs.map(doc => ({ id: doc.id, ...doc.data(), claimedAt: milliseconds(doc.data().claimedAt) })) };
     });
     const [registrant, allowanceDetails] = await Promise.all([registrantRead, Promise.all(allowanceReads)]);
-    const adminNote = registrant?.data()?.adminNote;
+    const registration = registrant?.data();
+    const adminNote = registration?.adminNote;
     const registrantNote = typeof adminNote === 'string' ? adminNote.trim() : '';
     const bookingAdminNote = typeof booking.adminNote === 'string' ? booking.adminNote.trim() : '';
-    return { booking: customer(booking), allowances: allowanceDetails, registrantNote, bookingAdminNote };
+    const finalAward = typeof registration?.finalAward === 'string' ? registration.finalAward.trim() : '';
+    const legacyAward = (!registration?.eventId || registration.eventId === 'APCS2025') &&
+        typeof registration?.achievement === 'string' ? registration.achievement.trim() : '';
+    return { booking: customer(booking), allowances: allowanceDetails, registrantNote, bookingAdminNote,
+        registrantAward: finalAward || legacyAward };
+}
+
+async function bookingSummary(eventId, booking, onlyChannel) {
+    const row = customer(booking);
+    let ticketTotal;
+    try { ticketTotal = model.total(model.ticketBuckets(booking)); }
+    catch (error) { return { ...row, reviewRequired: true }; }
+    const direct = booking.bookingType === 'public_orchestra' || booking.isOrchestra === true || booking.seatingMode === 'free';
+    const quantities = { performance: direct || booking.isMasterclass ? 0 : ticketTotal,
+        orchestra: direct ? ticketTotal : (booking.ticketingVersion === 2 ? booking.orchestraAttendanceTickets : booking.complimentaryTickets) || 0 };
+    const summaries = await Promise.all(Object.entries(quantities).filter(([channel]) => !onlyChannel || channel === onlyChannel).map(async ([channel, quantity]) => {
+        if (!quantity) return [channel, null];
+        const state = await db.collection('ticketRedemptions').doc(model.redemptionId(eventId, booking.id, channel)).get();
+        return [channel, { redeemed: model.total(state.data()?.redeemed || {}), total: quantity }];
+    }));
+    return { ...row, redemption: Object.fromEntries(summaries) };
 }
 
 // Explicit staff searches scan bounded, event-scoped pages. Continue from the last examined document.
-async function list({ eventId, search = '', cursor }) {
+async function list({ eventId, search = '', cursor, unredeemedChannel, redeemedChannel, purchasedDate, countOnly = false }) {
     if (!model.validateKey(eventId) || typeof search !== 'string' || search.length > 200 || (cursor && !model.validateKey(cursor))) {
         throw new AppError('Invalid event, search or cursor.', 400);
     }
+    if (unredeemedChannel !== undefined && !['performance', 'orchestra'].includes(unredeemedChannel)) {
+        throw new AppError('Invalid unredeemed ticket filter.', 400);
+    }
+    if ((redeemedChannel !== undefined && (!['performance', 'orchestra'].includes(redeemedChannel) || unredeemedChannel !== undefined)) ||
+        typeof countOnly !== 'boolean') {
+        throw new AppError('Invalid redeemed ticket filter or count option.', 400);
+    }
+    const channelFilter = redeemedChannel ?? unredeemedChannel;
+    if (purchasedDate !== undefined) {
+        const date = typeof purchasedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(purchasedDate)
+            ? new Date(`${purchasedDate}T00:00:00Z`) : null;
+        if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== purchasedDate) {
+            throw new AppError('Select a valid purchased session date.', 400);
+        }
+    }
     const terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const bookings = [];
-    let after = cursor, exhausted = false, scanned = 0;
-    while (bookings.length < 25 && scanned < 500 && !exhausted) {
+    const rows = [];
+    let after = cursor, exhausted = false, scanned = 0, matchedCount = 0;
+    while ((countOnly || rows.length < 25) && scanned < 500 && !exhausted) {
         let query = db.collection('publicBookings').where('eventId', '==', eventId)
             .orderBy(admin.firestore.FieldPath.documentId()).limit(100);
         if (after) query = query.startAfter(after);
         const page = await query.get();
         if (!page.docs.length) { exhausted = true; break; }
-        for (const doc of page.docs) {
-            after = doc.id; scanned += 1;
-            const booking = { ...doc.data(), id: doc.id };
-            const haystack = [booking.id, booking.buyerName, booking.userName, booking.userEmail, booking.userPhone,
-                booking.registrantName, booking.registrantId].join(' ').toLowerCase().replace(/\s+/g, ' ');
-            if (booking.paymentStatus !== 'archived_test' && terms.every(term => haystack.includes(term))) bookings.push(booking);
-            if (bookings.length === 25 || scanned === 500) break;
+        let index = 0;
+        while (index < page.docs.length && (countOnly || rows.length < 25) && scanned < 500) {
+            const bookings = [];
+            const batchLimit = countOnly || channelFilter ? 25 : 25 - rows.length;
+            while (index < page.docs.length && bookings.length < batchLimit && scanned < 500) {
+                const doc = page.docs[index++];
+                after = doc.id; scanned += 1;
+                const booking = { ...doc.data(), id: doc.id };
+                if (purchasedDate && booking.date !== purchasedDate) continue;
+                const haystack = [booking.id, booking.buyerName, booking.userName, booking.userEmail, booking.userPhone,
+                    booking.registrantName, booking.registrantId].join(' ').toLowerCase().replace(/\s+/g, ' ');
+                if (booking.paymentStatus !== 'archived_test' && terms.every(term => haystack.includes(term)) &&
+                    (!channelFilter || (model.isPaid(booking) && !booking.isMasterclass))) bookings.push(booking);
+            }
+            if (countOnly && !channelFilter) {
+                matchedCount += bookings.length;
+                continue;
+            }
+            const summaries = await Promise.all(bookings.map(booking => bookingSummary(eventId, booking, countOnly ? channelFilter : undefined)));
+            const matches = summaries.filter(row => {
+                if (!channelFilter) return true;
+                const balance = row.redemption?.[channelFilter];
+                return balance && model.count(balance.total) && balance.total > 0 && model.count(balance.redeemed) &&
+                    (redeemedChannel ? balance.redeemed === balance.total : balance.redeemed < balance.total);
+            });
+            if (countOnly) {
+                matchedCount += matches.length;
+                continue;
+            }
+            const available = 25 - rows.length;
+            rows.push(...matches.slice(0, available));
+            if (matches.length > available) {
+                return { bookings: rows, nextCursor: rows[rows.length - 1].id, scanned };
+            }
         }
-        exhausted = after === page.docs[page.docs.length - 1].id && page.docs.length < 100;
+        exhausted = index === page.docs.length && page.docs.length < 100;
     }
-    const rows = await Promise.all(bookings.map(async booking => {
-        const row = customer(booking);
-        let ticketTotal;
-        try { ticketTotal = model.total(model.ticketBuckets(booking)); }
-        catch (error) { return { ...row, reviewRequired: true }; }
-        const direct = booking.bookingType === 'public_orchestra' || booking.isOrchestra === true || booking.seatingMode === 'free';
-        const quantities = { performance: direct || booking.isMasterclass ? 0 : ticketTotal,
-            orchestra: direct ? ticketTotal : (booking.ticketingVersion === 2 ? booking.orchestraAttendanceTickets : booking.complimentaryTickets) || 0 };
-        const summaries = await Promise.all(Object.entries(quantities).map(async ([channel, quantity]) => {
-            if (!quantity) return [channel, null];
-            const state = await db.collection('ticketRedemptions').doc(model.redemptionId(eventId, booking.id, channel)).get();
-            return [channel, { redeemed: model.total(state.data()?.redeemed || {}), total: quantity }];
-        }));
-        return { ...row, redemption: Object.fromEntries(summaries) };
-    }));
+    if (countOnly) return { matchedCount, nextCursor: exhausted ? null : after };
     return { bookings: rows, nextCursor: exhausted ? null : after, scanned };
 }
 
