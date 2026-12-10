@@ -128,12 +128,18 @@ router.post('/public-ticket/admin/redemption/attendance/list', requireTicketingA
 router.post('/public-ticket/admin/redemption/attendance/candidates', requireTicketingAdmin, TicketRedemptionController.attendanceCandidates);
 router.post('/public-ticket/admin/redemption/attendance/mark-present', requireTicketingAdmin, TicketRedemptionController.markPresent);
 
+const WebsiteContentController = require('../controllers/WebsiteContentController');
+router.get('/website-content', WebsiteContentController.publicContent);
+router.get('/website-content/admin', requireTicketingAdmin, WebsiteContentController.adminContent);
+router.post('/website-content/admin', requireTicketingAdmin, WebsiteContentController.update);
+router.post('/website-content/admin/image', requireTicketingAdmin, WebsiteContentController.image);
+
 // --- System Settings ---
 router.get('/systemSettings/global', SystemSettingsController.getGlobalSettings);
 router.post('/systemSettings/global', (req, res, next) => {
     const adminFields = [
         'registrationClosedHeading', 'registrationClosedMessage',
-        'homePopupEnabled', 'homePopupHeading', 'homePopupMessage', 'homePopupButtonLabel',
+        'homePopupEnabled', 'homePopupHeading', 'homePopupMessage', 'homePopupButtonLabel', 'copyrightText',
     ];
     if (adminFields.some((field) => req.body?.[field] !== undefined)) {
         return requireTicketingAdmin(req, res, next);

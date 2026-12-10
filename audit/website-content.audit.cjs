@@ -1,0 +1,154 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { createWebsiteContentService } = require('../src/services/WebsiteContent');
+
+function setup() {
+    let doc;
+    const ref = { async get() { return { data: () => structuredClone(doc) }; } };
+    const db = {
+        collection(name) {
+            assert.equal(name, 'websiteContent');
+            return { doc(key) { assert.equal(key, 'site'); return ref; } };
+        },
+        async runTransaction(callback) {
+            let next;
+            const result = await callback({
+                get: async () => ref.get(),
+                set: (target, value) => { assert.equal(target, ref); next = structuredClone(value); },
+            });
+            if (next) doc = next;
+            return result;
+        },
+    };
+    const uploads = [];
+    return {
+        uploads,
+        service: createWebsiteContentService({
+            db, async uploadImage(file) { uploads.push(file); return 'https://media.example/image.png'; },
+        }),
+    };
+}
+
+test('drafts stay private and publish replaces the public snapshot atomically', async () => {
+    const { service } = setup();
+    const content = { heroHeading: { en: 'Welcome', id: 'Selamat datang' }, popupEnabled: false };
+    assert.deepEqual(await service.publicContent(), { content: {} });
+    assert.equal((await service.update({ action: 'save', revision: 0, content })).revision, 1);
+    assert.deepEqual(await service.publicContent(), { content: {} });
+    assert.deepEqual((await service.adminContent()).draft, content);
+    assert.equal((await service.update({ action: 'publish', revision: 1, content })).revision, 2);
+    assert.deepEqual(await service.publicContent(), { content });
+});
+
+test('restore swaps published content and retains the saved draft', async () => {
+    const { service } = setup();
+    const first = { featuredEvents: [] };
+    const second = { sponsors: [] };
+    const draft = { popupEnabled: true };
+    await service.update({ action: 'publish', revision: 0, content: first });
+    await service.update({ action: 'publish', revision: 1, content: second });
+    await service.update({ action: 'save', revision: 2, content: draft });
+    const restored = await service.update({ action: 'restore', revision: 3 });
+    assert.deepEqual(restored.draft, draft);
+    assert.deepEqual(await service.publicContent(), { content: first });
+    await service.update({ action: 'restore', revision: 4 });
+    assert.deepEqual(await service.publicContent(), { content: second });
+});
+
+test('restore supports the initial bundled content and checks the revision', async () => {
+    const { service } = setup();
+    await assert.rejects(service.update({ action: 'restore', revision: 0 }), { statusCode: 409 });
+    await service.update({ action: 'publish', revision: 0, content: { email: 'info@example.org' } });
+    await assert.rejects(service.update({ action: 'publish', revision: 0, content: {} }), { statusCode: 409 });
+    await service.update({ action: 'restore', revision: 1 });
+    assert.deepEqual(await service.publicContent(), { content: {} });
+});
+
+test('invalid schemes, unsafe paths, unknown fields and duplicated navigation fail validation', async () => {
+    const { service } = setup();
+    const badContent = [
+        { popupLink: 'javascript:alert(1)' }, { popupLink: '//example.com' }, { popupLink: '/x\\y' },
+        { popupLink: 'https://name:secret@example.com/' },
+        { heroHeading: { fr: 'Unknown language' } }, { otherSetting: true },
+        { navigation: [{ key: 'about' }, { key: 'about' }] }, { navigation: [{ key: 'adminDashboard' }] },
+        { desktopHero: { url: 'data:image/svg+xml;base64,abcd' } }, { sponsors: Array(25).fill({}) },
+    ];
+    for (const content of badContent) {
+        await assert.rejects(service.update({ action: 'publish', revision: 0, content }), { statusCode: 400 });
+    }
+    assert.equal((await service.adminContent()).revision, 0);
+});
+
+test('upload restricts size, MIME type and file signature before calling storage', async () => {
+    const { service, uploads } = setup();
+    const data = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
+    await assert.rejects(service.image({ type: 'image/jpeg', data }), { statusCode: 400 });
+    await assert.rejects(service.image({ type: 'image/png', data: 'A'.repeat(934001) }), { statusCode: 400 });
+    assert.equal(uploads.length, 0);
+    assert.deepEqual(await service.image({ type: 'image/png', data }), { url: 'https://media.example/image.png' });
+    assert.equal(uploads[0].extension, 'png');
+});
+
+test('all admin content routes use whitelist middleware', () => {
+    const routes = readFileSync(require.resolve('../src/routes/PaymentRoute'), 'utf8');
+    assert.match(routes, /router\.get\('\/website-content', WebsiteContentController\.publicContent\)/);
+    for (const path of ['admin', 'admin/image']) {
+        assert.ok(routes.includes(`'/website-content/${path}', requireTicketingAdmin,`));
+    }
+});
+
+test('stores stable built-in images for curated lists and accepts alt-only overrides for existing section images', async () => {
+    const { service } = setup();
+    const content = {
+        desktopHero: { alt: { en: 'Stage and orchestra' } },
+        featuredEvents: [{ image: { asset: 'eventBanner2' }, link: '/gallery', galleryEvent: 'THE SOUND OF ASIA' }],
+        juries: [{ image: { asset: 'juryPortrait1' } }],
+    };
+    await service.update({ action: 'publish', revision: 0, content });
+    assert.deepEqual(await service.publicContent(), { content });
+    for (const invalid of [
+        { desktopHero: { asset: 'eventBanner2' } },
+        { featuredEvents: [{ image: { asset: 'unknown' } }] },
+        { featuredEvents: [{ image: { asset: 'eventBanner2', url: 'https://example.org/photo' } }] },
+    ]) {
+        await assert.rejects(service.update({ action: 'publish', revision: 1, content: invalid }), { statusCode: 400 });
+    }
+});
+
+test('publishes About and Contact overrides without changing Home content or the public draft', async () => {
+    const { service } = setup();
+    const current = { heroHeading: { en: 'Home' } };
+    const next = {
+        ...current,
+        aboutStoryFirst: { en: 'Our story', id: 'Cerita kami' },
+        aboutJurists: [{
+            title: { en: 'Christine Utomo', id: 'Christine Utomo' },
+            role: { en: 'Jurist' },
+            body: { id: 'Kutipan' },
+            countries: ['IDN', 'CHI'],
+            image: { asset: 'aboutJurist1' },
+        }],
+        aboutEnsembles: [],
+        contactSuccess: { en: 'Thank you' },
+        contactWhatsapp: 'https://example.org/whatsapp',
+    };
+    await service.update({ action: 'publish', revision: 0, content: current });
+    await service.update({ action: 'save', revision: 1, content: next });
+    assert.deepEqual(await service.publicContent(), { content: current });
+    await service.update({ action: 'publish', revision: 2, content: next });
+    assert.deepEqual(await service.publicContent(), { content: next });
+});
+
+test('rejects invalid About profiles and Contact destinations', async () => {
+    const { service } = setup();
+    for (const content of [
+        { aboutGuests: [{ image: { asset: 'aboutGuest5' } }] },
+        { aboutJurists: [{ title: { en: 'Name' }, countries: ['UNKNOWN'] }] },
+        { aboutGuests: [{ title: { en: 'Name' }, countries: ['IDN', 'IDN'] }] },
+        { aboutJurists: [{ title: { en: 'Name' }, image: { asset: 'aboutJurist99' } }] },
+        { contactWhatsapp: 'javascript:alert(1)' },
+    ]) {
+        await assert.rejects(service.update({ action: 'publish', revision: 0, content }), { statusCode: 400 });
+    }
+});

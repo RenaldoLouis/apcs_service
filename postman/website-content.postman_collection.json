@@ -1,0 +1,198 @@
+{
+  "info": {
+    "name": "APCS Website Content",
+    "description": "Run against a disposable APCS test environment. The save, publish and restore requests write website content. Supply a whitelisted Firebase test token in the environment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "Read published content",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/apcs/website-content"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Only published content is exposed', () => pm.expect(Object.keys(pm.response.json())).to.eql(['content']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject anonymous admin read",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/apcs/website-content/admin"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read admin content and revision",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/apcs/website-content/admin",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('revision', pm.response.json().revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Save an isolated draft",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/apcs/website-content/admin",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"save\",\"revision\":{{revision}},\"content\":{\"heroHeading\":{\"en\":\"APCS test\",\"id\":\"APCS uji coba\"}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('revision', pm.response.json().revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Publish the draft",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/apcs/website-content/admin",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"publish\",\"revision\":{{revision}},\"content\":{\"heroHeading\":{\"en\":\"APCS test\",\"id\":\"APCS uji coba\"}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('revision', pm.response.json().revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Restore previous publication",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/apcs/website-content/admin",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"restore\",\"revision\":{{revision}},\"content\":{\"heroHeading\":{\"en\":\"APCS test\",\"id\":\"APCS uji coba\"}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('revision', pm.response.json().revision);"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

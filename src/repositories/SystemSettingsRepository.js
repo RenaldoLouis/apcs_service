@@ -56,6 +56,7 @@ const updateGlobalSettings = async (body, callback) => {
         }
 
         const noticeFields = {
+            copyrightText: 240,
             registrationClosedHeading: 120,
             registrationClosedMessage: 2000,
             homePopupHeading: 120,
