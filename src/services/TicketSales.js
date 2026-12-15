@@ -1,5 +1,11 @@
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 
+const GENERAL_ADMISSION = 'general_admission';
+const ADMISSION_TIER = 'admission';
+const capacityDocumentId = (eventId, venue, date, session) =>
+    encodeURIComponent(`${eventId}|${venue}|${date}|${session}|paid`).replace(/%/g, '_');
+const admissionFor = event => event?.ticketSaleSetup?.preset === GENERAL_ADMISSION ? event.ticketSaleSetup.admission : null;
+
 const todayInJakarta = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
 const salesError = (message, code = 'TICKET_SALES_CHANGED') =>
     Object.assign(new AppError(message, 409), { code });
@@ -21,7 +27,10 @@ function saleAvailability(sales, event, today = todayInJakarta()) {
     if (setup && (today < setup.salesStart || today > setup.salesEnd)) {
         return { available: false, message: 'Ticket sales are outside the scheduled dates.' };
     }
-    if (setup && (event.competitionScheduleState?.status !== 'ready' || event.competitionScheduleState?.resetInProgress)) {
+    if (setup?.preset === GENERAL_ADMISSION && today > setup.admission?.date) {
+        return { available: false, message: 'This event has ended.' };
+    }
+    if (setup && setup.preset !== GENERAL_ADMISSION && (event.competitionScheduleState?.status !== 'ready' || event.competitionScheduleState?.resetInProgress)) {
         return { available: false, message: 'Competition ticket sales are not ready.' };
     }
     return { available: true, message: '' };
@@ -51,5 +60,5 @@ function assertAvailable(sales, event) {
     if (!availability.available) throw salesError(availability.message, 'TICKET_SALES_CLOSED');
 }
 
-module.exports = { todayInJakarta, salesSelection, saleAvailability, ticketEligibility,
+module.exports = { GENERAL_ADMISSION, ADMISSION_TIER, capacityDocumentId, admissionFor, todayInJakarta, salesSelection, saleAvailability, ticketEligibility,
     allowedTiersToday, requireSaleBinding, assertAvailable, changed };

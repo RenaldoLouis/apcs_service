@@ -136,8 +136,11 @@ for (const route of ['dedicated', 'generic']) {
             assert.equal(f.confirmations(id), 1, 'Replaying through the other route does not resend');
         });
 
-        test(`CALLBACK FORMAT: ${route} route rejects ${format} total mismatch despite matching amount_due`, async () => {
-            const f = fixture(); f.seat();
+        test(`CALLBACK FORMAT: ${route} route rejects a verified total mismatch despite matching ${format} amount_due`, async () => {
+            const f = fixture({ getInvoice: async invoiceId => ({
+                invoiceId, number: invoiceId.replace(/^invoice-/, ''), paymentStatus: 'paid', total: 1,
+            }) });
+            f.seat();
             const { error, result } = await f.book(seatBooking);
             assert.ifError(error);
             const id = result.bookingId;
@@ -152,7 +155,7 @@ for (const route of ['dedicated', 'generic']) {
             assert.equal(res.statusCode, 200, 'The receipt is stored even when fulfillment needs review');
             assert.equal(res.body.status, 'RECEIVED_FOR_RECONCILIATION');
             assert.equal(f.receipts()[0].status, 'needs_review');
-            assert.equal(f.receipts()[0].reason, 'payment_amount_mismatch');
+            assert.equal(f.receipts()[0].reason, 'provider_total_mismatch');
             assert.equal(booking(f, id).paymentStatus, 'pending');
             assert.equal(f.records.get('seatsAPCS2026/seat-1').status, 'locked');
             assert.equal(f.confirmations(id), 0);
@@ -197,7 +200,8 @@ test('REPAIR PAYMENT: both callback routes store a durable receipt when fulfillm
 });
 
 test('REPAIR PAYMENT: a callback that cannot be stored is never acknowledged as success; registrations keep their route', async () => {
-    const f = fixture();
+    let verifiedStatus = 'unpaid';
+    const f = fixture({ getInvoice: async id => ({ invoiceId: id, number: 'registration-1', paymentStatus: verifiedStatus, total: 500000 }) });
     const { result } = await f.book();
     const current = booking(f, result.bookingId);
     const original = f.db.runTransaction;
@@ -210,8 +214,12 @@ test('REPAIR PAYMENT: a callback that cannot be stored is never acknowledged as 
     f.db.runTransaction = original;
     assert.equal(booking(f, result.bookingId).paymentStatus, 'pending');
 
-    f.seed('Registrants2025/registration-1', { eventId: 'APCS2026', performers: [], amountToPay: 500000 });
-    const registration = await callback(f, 'generic', { invoice: { id: 'reg-invoice', number: 'registration-1', status: 'paid', amount: 500000 } });
+    f.seed('Registrants2025/registration-1', { eventId: 'APCS2026', performers: [], amountToPay: 500000, paymentStatus: 'PENDING' });
+    const notice = { invoice: { id: 'reg-invoice', number: 'registration-1', status: 'paid', amount: 500000 } };
+    assert.equal((await callback(f, 'generic', notice)).statusCode, 503);
+    assert.equal(f.records.get('Registrants2025/registration-1').paymentStatus, 'PENDING');
+    verifiedStatus = 'paid';
+    const registration = await callback(f, 'generic', notice);
     assert.equal(registration.statusCode, 200);
     assert.equal(f.records.get('Registrants2025/registration-1').paymentStatus, 'PAID');
     assert.equal(f.receipts().length, 0, 'Registration payments do not use ticket receipts');
@@ -220,7 +228,8 @@ test('REPAIR PAYMENT: a callback that cannot be stored is never acknowledged as 
 test('REPAIR PAYMENT: an early paid callback is preserved and applied once checkout saves the invoice', async () => {
     let early;
     const f = fixture({
-        getInvoice: async id => ({ invoiceId: id, number: early.bookingId, paymentStatus: 'unpaid', total: early.total }),
+        getInvoice: async (id, { records }) => ({ invoiceId: id, number: early.bookingId,
+            paymentStatus: records.get(`publicBookings/${early.bookingId}`)?.invoiceId ? 'paid' : 'unpaid', total: early.total }),
         beforeInvoiceResponse: async ({ body, records }) => {
             const record = records.get(`publicBookings/${body.externalId}`);
             early = { bookingId: body.externalId, total: record.totalAmount };
@@ -287,12 +296,12 @@ test('REPAIR PAYMENT: forged invoice IDs, provider outages, mismatches and cance
     assert.equal(booking(f, failedId).paymentStatus, 'failed');
     assert.equal(booking(f, failedId).paymentReceipt.status, 'pending');
 
-    const healthy = fixture();
+    const healthy = fixture({ getInvoice: async id => ({ invoiceId: id, number: id.replace(/^invoice-/, ''), paymentStatus: 'paid', total: 1 }) });
     const pending = (await healthy.book()).result.bookingId;
     await callback(healthy, 'dedicated', paid(pending, 'different-invoice', 150000));
     assert.equal(healthy.receipts()[0].reason, 'invoice_mismatch');
     await callback(healthy, 'dedicated', paid(pending, booking(healthy, pending).invoiceId, 1));
-    assert.equal(healthy.receipts().find(receipt => receipt.providerInvoiceId === booking(healthy, pending).invoiceId).reason, 'payment_amount_mismatch');
+    assert.equal(healthy.receipts().find(receipt => receipt.providerInvoiceId === booking(healthy, pending).invoiceId).reason, 'provider_total_mismatch');
     assert.equal(booking(healthy, pending).paymentStatus, 'pending');
 
     healthy.seat();

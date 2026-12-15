@@ -119,6 +119,7 @@ async function createPublicTicketBooking(req, res, next) {
                 eventId: booking.eventId,
                 venue: booking.venue,
                 bookingType: booking.bookingType,
+                eventTitle: booking.eventTitle,
                 isOrchestra: booking.isOrchestra,
                 isMasterclass: booking.isMasterclass,
                 paymentUrl: data.paymentUrl,

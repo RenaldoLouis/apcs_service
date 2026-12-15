@@ -94,7 +94,7 @@ test('general admission needs a capacity and price and excludes competition sett
     assert.equal(created.eventId, 'GALA2027');
     assert.ok(created.setupIssues.includes('Enter an admission cap.'));
     const saved = await drafts.update(created.eventId, { revision: created.revision, settings: {
-        title: gala.title, salesStart: '2027-01-02', salesEnd: '2027-01-03', venues: [venue],
+        title: gala.title, salesStart: '2027-01-02', salesEnd: '2027-01-03', admissionDate: '2027-01-03', admissionTime: '18:30', venues: [venue],
         ticketTiers: [tier], eligibility: [{ date: '2027-01-02', allowedTiers: ['Sapphire'] }],
         admissionCap: 400, admissionPrice: 125000,
     } });
@@ -191,10 +191,10 @@ test('competition prepare freezes the reusable blueprint and changeover affects 
     assert.equal(documents.get('systemSettings/global').ticketSales.status, 'paused');
 });
 
-test('sales endpoints use the ticketing admin middleware and Gala stays a draft in Step 6', async () => {
+test('sales endpoints use the ticketing admin middleware and incomplete admission setup stays a draft', async () => {
     const { drafts, sales } = fixture();
     await drafts.create(gala);
-    await assert.rejects(sales.prepare('GALA2027', 1), { statusCode: 400 });
+    await assert.rejects(sales.prepare('GALA2027', 1), { statusCode: 409 });
     const routes = readFileSync(require.resolve('../src/routes/PaymentRoute'), 'utf8');
     assert.equal((routes.match(/router\.(get|post)\('\/ticket-sales[^']*', requireTicketingAdmin,/g) || []).length, 3);
 });

@@ -156,6 +156,6 @@ test('DISPLAY TIME: route is authenticated and both rule sources protect copy me
     const start = rules.indexOf('match /events/');
     const event = rules.slice(start, rules.indexOf('match /', start + 1));
     assert.match(event, /!\('competitionTimeDisplay' in request.resource.data\)/);
-    assert.match(event, /hasAny\(\['competitionScheduleState', 'competitionTimeDisplay'\]\)/);
+    assert.match(event, /hasAny\(\['competitionScheduleState', 'competitionTimeDisplay'(?:, 'ticketSaleSetup')?\]\)/);
   }
 });

@@ -14,7 +14,9 @@ function ticketBuckets(booking) {
     for (const ticket of booking.tickets || []) {
         const id = String(ticket.id || '').toLowerCase();
         if (['masterclass', 'master_class'].includes(id)) continue;
-        if (!['presto', 'allegro', 'lento'].includes(id) || !count(ticket.quantity)) {
+        const validTier = booking.bookingType === 'general_admission' ? id === 'admission'
+            : ['presto', 'allegro', 'lento'].includes(id);
+        if (!validTier || !count(ticket.quantity)) {
             throw fail('This booking has invalid ticket quantities or categories. Please reconcile it in Public Customers.');
         }
         if (ticket.quantity) buckets[id] = (buckets[id] || 0) + ticket.quantity;
@@ -46,6 +48,9 @@ function allowancesFor(booking, event, assignment, performerCount = 0) {
         id: redemptionId(booking.eventId, booking.id, channel, booking.registrantId), channel, quantities,
         session, sessionKey: sessionKey(session), blockedReason: paidReason || reason || null,
     });
+    if (booking.bookingType === 'general_admission') {
+        return total(tickets) ? [{ ...make('performance', tickets, main), generalAdmission: true }] : [];
+    }
     const allowances = [];
     if (!booking.isMasterclass && total(tickets)) {
         allowances.push(make(directOrchestra ? 'orchestra' : 'performance', tickets, main,

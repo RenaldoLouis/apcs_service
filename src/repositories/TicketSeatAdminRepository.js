@@ -66,7 +66,7 @@ async function getSeatChangeOptions({ bookingId }, actor = {}) {
         const snap = await transaction.get(db.collection('publicBookings').doc(bookingId));
         if (!snap.exists) throw fail('Booking no longer exists.', 404);
         const booking = snap.data();
-        if (!isPaid(booking) || booking.seatingMode === 'free' || booking.isOrchestra || booking.isMasterclass
+        if (!isPaid(booking) || ['free', 'general_admission'].includes(booking.seatingMode) || booking.isOrchestra || booking.isMasterclass
             || booking.bookingType === 'public_orchestra' || !validKey(booking.eventId)) throw fail('Select a paid numbered competition booking.');
         const ids = booking.selectedSeatIds || [];
         if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !ids.every(validKey) || new Set(ids).size !== ids.length) throw fail('The assigned seats need reconciliation.');
@@ -244,6 +244,7 @@ async function assignPaidBookingSeats({ bookingId, seatIds }, actor = {}) {
         if (!bookingSnap.exists) throw fail('Booking no longer exists.', 404);
         const booking = bookingSnap.data();
         if (booking.seatingMode === 'free') throw fail('Orchestra uses free seating; numbered seats cannot be assigned.');
+        if (booking.seatingMode === 'general_admission') throw fail('General admission does not use numbered seating.');
         if (!isPaid(booking)) throw fail('Seats can only be assigned to a paid booking.');
         if (!booking.eventId) throw fail('Booking has no event reference.');
         const currentSeatIds = booking.selectedSeatIds || [];
@@ -342,7 +343,7 @@ async function reassignPaidBookingSeats({ bookingId, seatIds, expectedSeatIds, u
         const bookingSnap = await transaction.get(bookingRef);
         if (!bookingSnap.exists) throw fail('Booking no longer exists.', 404);
         const booking = bookingSnap.data();
-        if (!isPaid(booking) || booking.seatingMode === 'free' || booking.isOrchestra || booking.isMasterclass
+        if (!isPaid(booking) || ['free', 'general_admission'].includes(booking.seatingMode) || booking.isOrchestra || booking.isMasterclass
             || booking.bookingType === 'public_orchestra') {
             throw fail('Only paid numbered competition bookings can have their seats changed.');
         }

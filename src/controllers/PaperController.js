@@ -1,4 +1,5 @@
 const paperService = require('../services/PaperService.js');
+const PaperRepository = require('../repositories/PaperRepository');
 const { validationResult } = require('express-validator');
 const { logger } = require('../utils/Logger.js');
 const { db, admin } = require('../configs/firebase-init');
@@ -120,23 +121,44 @@ async function handlePaperWebhook(req, res, next) {
                     return res.status(statusCode).json(body);
                 }
 
-                // If not a public ticket, assume it's a Competition Registration
+                // Competition registration follows its own record and invoice number.
+                if (typeof firebaseId !== 'string' || firebaseId.length >= 200 || firebaseId.includes('/')) {
+                    return res.status(400).json({ status: 'INVALID_REGISTRATION_REFERENCE' });
+                }
                 const docRef = db.collection('Registrants2025').doc(firebaseId);
-
-                // Double check if doc exists before updating
                 const docSnap = await docRef.get();
                 if (docSnap.exists) {
-                    await docRef.update({
-                        paymentStatus: 'PAID',
-                        paidAt: new Date(),
-                        amountPaid: payloadData.invoice.amount || payloadData.invoice.amount_due || 0,
-                        paymentMethod: payloadData.payment_info?.method || 'paper_id',
-                        paymentDetails: payloadData // Save full log for audit trail
+                    const current = docSnap.data();
+                    if (String(current.paymentStatus).toLowerCase() === 'paid') return res.status(200).json({ status: 'OK' });
+                    const invoiceId = payloadData.invoice.id;
+                    if (typeof invoiceId !== 'string' || !invoiceId.trim() ||
+                        (current.invoiceId && current.invoiceId !== invoiceId)) {
+                        return res.status(200).json({ status: 'INVOICE_MISMATCH' });
+                    }
+                    let invoice;
+                    try {
+                        invoice = await PaperRepository.getInvoice(invoiceId);
+                    } catch (error) {
+                        logger.error(`Could not verify registration invoice for ${firebaseId}: ${error.message}`);
+                        return res.status(503).json({ status: 'VERIFICATION_UNAVAILABLE' });
+                    }
+                    const amount = Number(invoice?.total);
+                    if (invoice?.invoiceId !== invoiceId || invoice.number !== firebaseId || !Number.isFinite(amount) || amount <= 0) {
+                        return res.status(200).json({ status: 'INVOICE_MISMATCH' });
+                    }
+                    if (invoice.paymentStatus !== 'paid') return res.status(503).json({ status: 'PAYMENT_NOT_CONFIRMED' });
+                    const docData = await db.runTransaction(async transaction => {
+                        const registration = (await transaction.get(docRef)).data();
+                        if (!registration || ['paid', 'failed', 'expired', 'cancelled', 'canceled'].includes(String(registration.paymentStatus).toLowerCase())
+                            || (registration.invoiceId && registration.invoiceId !== invoiceId)
+                            || Number(registration.amountToPay) !== amount) return null;
+                        transaction.update(docRef, {
+                            paymentStatus: 'PAID', paidAt: new Date(), amountPaid: amount, paymentMethod: 'paper_id',
+                            invoiceId, paymentDetails: { invoice: { id: invoiceId, number: firebaseId, total_amount: amount, status: 'paid' } },
+                        });
+                        return registration;
                     });
-                    logger.info(`payment status updated successfully for ${firebaseId}`)
-                    console.log(` Firebase updated successfully for ${firebaseId}`);
-
-                    const docData = docSnap.data();
+                    if (!docData) return res.status(200).json({ status: 'OK' });
                     const performers = docData.performers || [];
                     logger.info(`[PAPER_WEBHOOK_PERFORMERS] Registrant ${firebaseId} performers data: ${JSON.stringify(performers)}`);
 
@@ -215,8 +237,7 @@ async function handlePaperWebhook(req, res, next) {
     } catch (error) {
         console.error("Webhook Processing Error:", error);
         logger.error(`[PAPER_WEBHOOK_FATAL_ERROR] Webhook Processing Error: ${error.message} - Stack: ${error.stack}`);
-        // Return 200 even on error to prevent Paper.id from retrying indefinitely
-        res.status(200).json({ status: 'Error handled' });
+        res.status(503).json({ status: 'PAYMENT_PROCESSING_UNAVAILABLE' });
     }
 };
 

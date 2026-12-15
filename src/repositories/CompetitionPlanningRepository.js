@@ -1,4 +1,4 @@
-const { ticketEligibility } = require('../services/TicketSales');
+const { ticketEligibility, admissionFor } = require('../services/TicketSales');
 const { randomUUID } = require('crypto');
 const { db, admin } = require('../configs/firebase-init');
 const { isDisplayTime } = require('../utils/competitionDisplayTime');
@@ -227,6 +227,7 @@ async function saveGroup(eventId, data) {
     ]);
     if (!eventSnap.exists) throw fail('Event not found.');
     const event = eventSnap.data();
+    if (admissionFor(event)) throw fail('General admission does not use competition planning.');
     const state = stateOf(event);
     if (state && state.status !== 'draft') throw fail('Published groups cannot be edited.');
     if (state?.resetInProgress) throw fail('Ticketing reset is still in progress.');
@@ -274,6 +275,7 @@ async function saveDraft(eventId, expectedRevision, proposedGroups) {
     ]);
     if (!eventSnap.exists) throw fail('Event not found.');
     const event = eventSnap.data();
+    if (admissionFor(event)) throw fail('General admission does not use competition planning.');
     const state = stateOf(event);
     if (state?.resetInProgress || (state && state.status !== 'draft')) throw fail('Published groups cannot be edited.');
     if ((state?.revision || 0) !== expectedRevision || (planSnap.exists && planSnap.data().revision !== expectedRevision)) {
@@ -503,6 +505,7 @@ async function publish(eventId, expectedRevision, actor) {
     ]);
     if (!eventSnap.exists || !planSnap.exists) throw fail('No draft plan found.');
     const event = eventSnap.data();
+    if (admissionFor(event)) throw fail('General admission does not use competition planning.');
     const state = stateOf(event);
     if (state?.status !== 'draft' || state.resetInProgress || state.revision !== expectedRevision || planSnap.data().revision !== expectedRevision) {
       throw fail('Schedule changed. Refresh before publishing.');
@@ -551,6 +554,7 @@ async function markReady(eventId, actor) {
     ]);
     if (!eventSnap.exists) throw fail('Event not found.');
     const event = eventSnap.data();
+    if (admissionFor(event)) throw fail('General admission does not use competition planning.');
     const state = stateOf(event);
     if (state?.status !== 'published') throw fail('Only published plans can be checked.');
     const allGroups = groupsSnap.docs.map(doc => doc.data());

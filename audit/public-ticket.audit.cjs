@@ -106,6 +106,9 @@ function fixture(options = {}) {
         // Provider invoice lookup used only by verified payment recovery.
         getInvoice: async id => {
             if (options.getInvoice) return options.getInvoice(id, { records });
+            const number = String(id).replace(/^invoice-/, '');
+            const booking = records.get(`publicBookings/${number}`);
+            if (booking?.invoiceId === id) return { invoiceId: id, number, paymentStatus: 'paid', total: booking.totalAmount };
             throw new Error('Fixture provider lookup unavailable');
         },
         deleteInvoice: async id => {
@@ -1268,4 +1271,39 @@ test('CHANGEOVER: pause and sale dates prevent checkout with an otherwise valid 
         f.seed('systemSettings/global', { currentEventId: 'APCS2026', ticketSales: { eventId: 'APCS2026', status, revision: 1 } });
         assert.equal((await f.book({ eventId: 'APCS2026', salesRevision: 1 })).error.code, 'TICKET_SALES_CLOSED');
     }
+});
+
+test('GALA: confirmed release restores admission even after switching back to the competition', async () => {
+    const f = fixture();
+    f.seed('events/GALA', {
+        title: 'Test Gala',
+        venues: [{ id: 'V1', label: 'Gala Hall' }],
+        ticketSaleSetup: {
+            preset: 'general_admission', salesStart: '2026-09-06', salesEnd: '2026-09-06',
+            ticketEligibility: { enabled: false },
+            admission: { venueId: 'V1', date: '2026-09-06', time: '18:00', price: 50000, cap: 1 },
+        },
+    });
+    const selection = { eventId: 'GALA', revision: 1, status: 'open' };
+    f.seed('systemSettings/global', { currentEventId: 'APCS2026', ticketSales: selection });
+    const cart = { eventId: 'GALA', salesRevision: 1, bookingType: 'general_admission',
+        date: '2026-09-06', session: '18:00', tickets: [{ id: 'admission', quantity: 1, priceEach: 1 }] };
+    const hold = await f.book(cart);
+    assert.ifError(hold.error);
+    const booking = f.records.get(`publicBookings/${hold.result.bookingId}`);
+    const capacity = () => f.records.get(`ticketCapacity/${booking.capacityReservation.capacityId}`);
+    assert.equal(capacity().reservedByTier.admission, 1);
+    const full = await f.book(cart);
+    assert.equal(full.error.code, 'TICKET_CAPACITY_UNAVAILABLE');
+    f.seed('systemSettings/global', { currentEventId: 'APCS2026', ticketSales: { ...selection, eventId: 'APCS2026', revision: 2 } });
+    f.advance(31 * 60 * 1000);
+    assert.equal(await f.load('src/repositories/PublicTicketFailureRepository.js').expirePublicTicketBooking(hold.result.bookingId), true);
+    assert.equal(capacity().reservedByTier.admission, 0);
+    await assert.rejects(() => f.repo.handlePublicTicketWebhookPaid(hold.result.bookingId, paidInvoice(hold.result.bookingId, 50000)),
+        { code: 'BOOKING_CANCELED' });
+    f.seed('systemSettings/global', { currentEventId: 'APCS2026', ticketSales: { ...selection, revision: 3 } });
+    const resale = await f.book({ ...cart, salesRevision: 3, manualPayment: true });
+    assert.ifError(resale.error);
+    assert.equal(capacity().reservedByTier.admission, 1);
+    assert.ok(![...f.records.keys()].some(key => key.startsWith('seatsGALA/')));
 });

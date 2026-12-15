@@ -68,9 +68,8 @@ const settleReceipt = async (ref, { status, reason, detail = '' }) => {
 };
 
 /**
- * Attempts to apply one pending receipt. Saved invoice identity is trusted as before; any other
- * invoice ID is applied only after the authenticated Paper.id invoice API confirms that it belongs
- * to this booking, is paid and has the booking total. Inventory is never released here.
+ * Attempts to apply one pending receipt. The provider API must confirm every new paid transition.
+ * Callback fields route the receipt, while the authenticated invoice supplies the settlement data.
  */
 const reconcilePaymentReceipt = async receiptId => {
     const ref = receiptRef(receiptId);
@@ -97,21 +96,25 @@ const reconcilePaymentReceipt = async receiptId => {
     }
 
     let verifiedInvoice = null;
-    if (!isPaid(booking) && (!booking.invoiceId || booking.paymentStatus === 'failed')) {
+    if (!isPaid(booking)) {
         let invoice;
         try {
             invoice = await PaperRepository.getInvoice(receipt.providerInvoiceId);
         } catch (error) {
             return retry('provider_verification_unavailable', error.message);
         }
-        if (String(invoice?.number ?? '') !== receipt.bookingId) return review('provider_invoice_not_for_booking');
-        if (Number(invoice.total) !== Number(booking.totalAmount)) return review('provider_total_mismatch');
+        if (invoice?.invoiceId !== receipt.providerInvoiceId || String(invoice.number ?? '') !== receipt.bookingId) return review('provider_invoice_not_for_booking');
+        if (invoice.total == null || !Number.isFinite(Number(invoice.total)) || Number(invoice.total) !== Number(booking.totalAmount)) return review('provider_total_mismatch');
         if (invoice.paymentStatus !== 'paid') return retry('provider_not_paid', `Provider status: ${invoice.paymentStatus || 'unknown'}`);
         verifiedInvoice = { invoiceId: receipt.providerInvoiceId, total: Number(invoice.total), paymentStatus: 'paid', verifiedAt: Date.now() };
     }
 
     try {
-        const result = await handlePublicTicketWebhookPaid(receipt.bookingId, receipt.payload, { receiptRef: ref, verifiedInvoice });
+        const payment = { invoice: {
+            id: receipt.providerInvoiceId, number: receipt.bookingId,
+            status: 'paid', total_amount: verifiedInvoice?.total ?? Number(booking.totalAmount),
+        } };
+        const result = await handlePublicTicketWebhookPaid(receipt.bookingId, payment, { receiptRef: ref, verifiedInvoice });
         return { receiptId, status: 'processed', booking: result, newlyPaid: !result.alreadyPaid };
     } catch (error) {
         if (error.code === 'ARCHIVED_TEST') return settleReceipt(ref, { status: 'ignored', reason: 'archived_test' }).then(result => ({ receiptId, ...result }));

@@ -1,3 +1,4 @@
+const { capacityDocumentId, ADMISSION_TIER } = require('./TicketSales');
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 
 const COLLECTION = 'ticketEventDrafts';
@@ -107,7 +108,12 @@ function normalizeSettings(raw, preset) {
         }
         return { date, allowedTiers: [...new Set(allowedTiers)] };
     }), entry => entry.date, 'eligibility dates') : [];
+    const admissionDate = competition ? '' : isoDate(raw.admissionDate, 'event date');
+    const admissionTime = competition ? '' : text(raw.admissionTime, 'event time', 5);
+    if (admissionTime && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(admissionTime)) throw fail('Enter the event time in HH:mm format.');
+    if (admissionDate && salesEnd && salesEnd > admissionDate) throw fail('Sales must end on or before the event date.');
     return {
+        admissionDate, admissionTime,
         title: text(raw.title, 'event title', 150, true), salesStart, salesEnd,
         brandingUrl: httpsUrl(raw.brandingUrl, 'branding URL'),
         buyerCopy: text(raw.buyerCopy, 'buyer message', 2000),
@@ -139,8 +145,9 @@ function setupIssues(preset, settings) {
     if (!settings.salesStart || !settings.salesEnd) issues.push('Enter the sale start and end dates.');
     if (!settings.venues.length) issues.push('Add a venue.');
     if (preset === 'general_admission') {
+        if (!settings.admissionDate || !settings.admissionTime) issues.push('Enter the event date and time.');
         if (settings.admissionCap === null) issues.push('Enter an admission cap.');
-        if (settings.admissionPrice === null) issues.push('Enter an admission price.');
+        if (!settings.admissionPrice) issues.push('Enter a positive admission price.');
     } else {
         if (!settings.ticketTiers.length) issues.push('Add at least one ticket tier.');
         for (const venue of settings.venues) {
@@ -216,14 +223,30 @@ function createTicketEventDraftService({ db, documentId }) {
                     ...current.settings, title: description.title, salesStart: description.salesStart,
                     salesEnd: description.salesEnd, brandingUrl: description.brandingUrl,
                     buyerCopy: description.buyerCopy, eligibility: description.eligibility,
+                    ...(current.preset === 'general_admission' ? {
+                        admissionCap: description.admissionCap, admissionPrice: description.admissionPrice,
+                    } : {}),
                 } : body.settings, current.preset);
                 const draft = { ...current, settings, revision: current.revision + 1 };
                 if (live.exists) {
                     if (!settings.salesStart || !settings.salesEnd) throw fail('Enter the sale start and end dates.');
                     const globalRef = db.collection('systemSettings').doc('global');
                     const sale = (await txn.get(globalRef)).data()?.ticketSales;
+                    const setup = live.data().ticketSaleSetup;
+                    let admission = setup.admission;
+                    if (admission) {
+                        if (settings.admissionCap === null || settings.admissionPrice === null || settings.admissionPrice === 0) {
+                            throw fail('Enter an admission cap and a positive price.');
+                        }
+                        const capacityId = capacityDocumentId(eventId, admission.venueId, admission.date, admission.time);
+                        const capacity = await txn.get(db.collection('ticketCapacity').doc(capacityId));
+                        const reserved = capacity.data()?.reservedByTier?.[ADMISSION_TIER] || 0;
+                        if (settings.admissionCap < reserved) throw fail('The cap cannot be lower than current paid and held tickets.', 409);
+                        admission = { ...admission, cap: settings.admissionCap, price: settings.admissionPrice };
+                        if (capacity.exists) txn.update(capacity.ref, { capacityByTier: { [ADMISSION_TIER]: admission.cap } });
+                    }
                     txn.update(events.doc(eventId), { title: settings.title, ticketSaleSetup: {
-                        ...live.data().ticketSaleSetup, salesStart: settings.salesStart, salesEnd: settings.salesEnd,
+                        ...setup, ...(admission ? { admission } : {}), salesStart: settings.salesStart, salesEnd: settings.salesEnd,
                         brandingUrl: settings.brandingUrl, buyerCopy: settings.buyerCopy,
                         ticketEligibility: { enabled: settings.eligibility.length > 0, schedule: settings.eligibility },
                     } });

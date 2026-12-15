@@ -35,7 +35,7 @@ test('Manual Mark Paid rechecks persisted failed status before writing', async (
     const source = fs.readFileSync(filename, 'utf8');
     // Execute the actual handler, isolated from JSX and browser rendering.
     const start = source.indexOf('    const handleMarkPaid = ');
-    const end = source.indexOf('    const handleDeleteBooking = ', start);
+    const end = source.indexOf('    const cancelingPendingHold = ', start);
     assert.ok(start >= 0 && end > start);
     let writes = 0, successes = 0;
     const errors = [];
@@ -59,7 +59,7 @@ test('Manual Mark Paid cannot take a seat locked by another booking', async () =
     const filename = path.join(__dirname, '../../apcs_web/src/Pages/AdminDashboard/PublicCustomersList.js');
     const source = fs.readFileSync(filename, 'utf8');
     const start = source.indexOf('    const handleMarkPaid = ');
-    const end = source.indexOf('    const handleDeleteBooking = ', start);
+    const end = source.indexOf('    const cancelingPendingHold = ', start);
     let reads = 0, writes = 0;
     const errors = [];
     const context = {

@@ -94,6 +94,24 @@ async function run() {
         await assert.rejects(orchestra.assignGroup({ eventId, registrantId: 'group', sessionId: 'orch2' }, actor), /already been redeemed/);
         results.push('Orchestra session move rejected while shared performer places remain redeemed.');
 
+        const gala = 'GALA_REDEMPTION_QA';
+        await store.doc(`events/${gala}`).set({ title: 'QA Gala', ticketSaleSetup: { preset: 'general_admission' } });
+        await store.doc('publicBookings/gala').set({
+            eventId: gala, bookingType: 'general_admission', seatingMode: 'general_admission', paymentStatus: 'PAID',
+            ticketingVersion: 2, venue: 'V1', venueName: 'Gala Hall', date, session: '18:00',
+            tickets: [{ id: 'admission', quantity: 2 }],
+        });
+        await assert.rejects(repo.detail({ eventId, bookingId: 'gala' }), /not found in this event/);
+        const galaInput = { eventId: gala, bookingId: 'gala' };
+        const [admission] = (await repo.detail(galaInput)).allowances;
+        assert.equal(admission.generalAdmission, true);
+        await repo.claim({ ...galaInput, channel: admission.channel, quantities: { admission: 1 },
+            sessionKey: admission.sessionKey, requestId: 'gala-claim', expectedRevision: 0 }, actor);
+        assert.equal((await repo.detail(galaInput)).allowances[0].remaining.admission, 1);
+        const listed = await repo.list({ eventId: gala, unredeemedChannel: 'performance' });
+        assert.equal(listed.bookings[0].redemption.performance.redeemed, 1);
+        results.push('Gala admission claims and remaining quantities are scoped to the Gala event.');
+
         // Native Web SDK calls in Node test rules, without launching a browser or the app.
         await store.doc(`whitelist/${actor.email}`).set({ email: actor.email });
         const appSdk = webRequire('firebase/app');
@@ -108,6 +126,12 @@ async function run() {
             await assert.rejects(sdk.setDoc(ref, { redeemed: { orchestra: 0 } }), error => error.code === 'permission-denied');
         }
         results.push('Actual rules: whitelisted client can read state but cannot write state, history or replay keys.');
+        await store.doc('systemSettings/global').set({ currentEventId: eventId, ticketSales: { eventId: gala, revision: 2 } });
+        await assert.rejects(sdk.updateDoc(sdk.doc(client, 'systemSettings', 'global'),
+            { 'ticketSales.eventId': eventId }), error => error.code === 'permission-denied');
+        await assert.rejects(sdk.updateDoc(sdk.doc(client, 'events', gala),
+            { 'ticketSaleSetup.admission.cap': 999 }), error => error.code === 'permission-denied');
+        results.push('Actual rules: staff clients cannot directly overwrite the selling event or admission cap.');
         console.log(JSON.stringify({ passed: results.length, checks: results }, null, 2));
     } finally {
         if (client) await webRequire('firebase/firestore').terminate(client);

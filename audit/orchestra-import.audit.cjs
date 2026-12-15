@@ -29,7 +29,7 @@ function fixture() {
     const firebase = { db: f.db, admin: { firestore: { FieldValue: { serverTimestamp: () => 12345 } } } };
     const helpers = load('repositories/PublicTicketRepository.js', {
         '../configs/firebase-init': firebase, '../utils/Logger': { logger: {} }, jsonwebtoken: {},
-        './PaperRepository': {}, './PublicTicketFailureRepository': {}, '../middlewares/ErrorHandlerMiddleware': { AppError },
+        '../services/TicketSales': require('../src/services/TicketSales'), './PaperRepository': {}, './PublicTicketFailureRepository': {}, '../middlewares/ErrorHandlerMiddleware': { AppError },
     });
     const repo = load('repositories/OrchestraImportRepository.js', {
         '../configs/firebase-init': firebase, '../middlewares/ErrorHandlerMiddleware': { AppError },

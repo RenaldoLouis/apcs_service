@@ -59,8 +59,13 @@ async function fixture(options = {}) {
         },
         // Authenticated provider invoice lookup used only for verified recovery.
         async getInvoice(id) {
-            if (!options.provider) throw new Error('Provider lookup unavailable in this check');
-            return options.provider(id);
+            if (options.provider) return options.provider(id);
+            const number = String(id).replace(/^qa-invoice-/, '');
+            const booking = await read(`publicBookings/${number}`);
+            if (booking && invoices.some(invoice => invoice.externalId === number)) {
+                return { invoiceId: id, number, paymentStatus: 'paid', total: booking.totalAmount };
+            }
+            throw new Error('Provider lookup unavailable in this check');
         },
         async deleteInvoice(id) {
             cancellations.push(id);
@@ -78,6 +83,12 @@ async function fixture(options = {}) {
         const lazy = relativePath => () => load(relativePath);
         const dependencies = {
             '../configs/firebase-init': { db, admin }, 'firebase-admin': admin, crypto: require('node:crypto'),
+            '../middlewares/ErrorHandlerMiddleware': require('../src/middlewares/ErrorHandlerMiddleware'),
+            '../configs/DbConfig': {}, '@aws-sdk/client-s3': { S3Client: class {} },
+            '@aws-sdk/s3-request-presigner': {}, archiver: {}, '../utils/awsDownload': {},
+            axios: { post: async () => ({ data: { success: true } }) },
+            nanoid: { customAlphabet: () => () => require('node:crypto').randomUUID() },
+            '../services/TicketSales': require('../src/services/TicketSales'),
             '../utils/Logger': { logger: quiet }, '../utils/Logger.js': { logger: quiet },
             './PaperRepository': paper, '../repositories/PaperRepository': paper,
             './PublicTicketFailureRepository': lazy('src/repositories/PublicTicketFailureRepository.js'),
@@ -460,8 +471,10 @@ async function check(name, run, options = {}) {
         assert.equal((await f.store.collection('ticketCapacity').get()).docs[0].data().reservedByTier.presto, 1);
     }, { invoiceFails: true });
     await check('Anonymous matching callback must not mark a booking paid', async f => {
-        // Deferred finding (callback authenticity) — intentionally still failing; not part of this repair batch.
         const attempt = await f.book(); assert.ifError(attempt.error);
+        const stored = await f.booking(attempt.result.bookingId);
+        f.options.provider = async id => ({ invoiceId: id, number: attempt.result.bookingId,
+            paymentStatus: 'unpaid', total: stored.totalAmount });
         const res = response(); await f.controller.handlePublicTicketWebhook({ body: payload(attempt.result.bookingId), headers: {} }, res);
         assert.notEqual((await f.booking(attempt.result.bookingId)).paymentStatus, 'PAID', 'Unsigned callback was accepted and persisted as PAID');
     });
@@ -568,5 +581,68 @@ async function check(name, run, options = {}) {
         assert.ifError(direct.error);
         return { forged: forged.error.message, attendanceOnly: projection.attendanceOnlyRegistrantIds };
     });
+    await check('Registration, competition seats and Gala checkout stay isolated through sale changeover', async f => {
+        const { createTicketEventDraftService } = require('../src/services/TicketEventDrafts');
+        const { createTicketSalesAdmin } = require('../src/services/TicketSalesAdmin');
+        const drafts = createTicketEventDraftService({ db: f.db, documentId: FieldPath.documentId() });
+        const sales = createTicketSalesAdmin({ db: f.db, timestamp: FieldValue.serverTimestamp });
+        const registrationRepo = f.load('src/repositories/RegistrantRepository.js');
+        const registration = id => new Promise((resolve, reject) => registrationRepo.postRegistrant(
+            { eventId: id, recaptchaToken: 'stub', performers: [{ fullName: 'Example Participant' }] },
+            (error, result) => error ? reject(error) : resolve(result),
+        ));
+        const actor = { uid: 'test-admin', email: 'admin@example.invalid' };
+        await f.seat();
+        const held = await f.book({ eventId, salesRevision: 0, selectedSeatIds: ['seat-1'], addOnIds: ['seat_selection_performer'] });
+        assert.ifError(held.error);
+        const gala = 'QAGALA';
+        const day = require('../src/services/TicketSales').todayInJakarta();
+        await drafts.create({ preset: 'general_admission', eventId: gala, title: 'QA Gala' });
+        const galaSettings = { title: 'QA Gala', salesStart: day, salesEnd: day, admissionDate: day,
+            admissionTime: '18:00', admissionCap: 2, admissionPrice: 50000, venues: [{ id: 'V1', label: 'Gala Hall' }] };
+        const draft = await drafts.update(gala, { revision: 1, settings: galaSettings });
+        await sales.prepare(gala, draft.revision);
+        await sales.change({ action: 'open', eventId: gala, revision: 0, selectedEventId: eventId }, actor);
+        await assert.rejects(registration(gala), /registration event changed/i);
+        const registered = await registration(eventId);
+        assert.equal((await f.read(`Registrants2025/${registered.id}`)).eventId, eventId);
+        await f.store.doc('systemSettings/global').update({ isRegistrationEnabled: false });
+        await assert.rejects(registration(eventId), /registration is currently closed/i);
+        await f.store.doc('systemSettings/global').update({ isRegistrationEnabled: true });
+        assert.equal((await f.book({ eventId, salesRevision: 0 })).error.code, 'TICKET_SALES_CHANGED');
+        await f.pay(held.result.bookingId);
+        assert.equal((await f.read(`seats${eventId}/seat-1`)).status, 'booked');
+
+        const request = { eventId: gala, salesRevision: 1, bookingType: 'general_admission',
+            registrantId: undefined, venue: 'V1', date: day, session: '18:00',
+            tickets: [{ id: 'admission', quantity: 1, priceEach: 1 }] };
+        const forbiddenSeat = await f.book({ ...request, selectedSeatIds: ['seat-1'] });
+        assert.ok(forbiddenSeat.error);
+        const manual = await f.book({ ...request, manualPayment: true, idempotencyKey: 'manual' });
+        assert.ifError(manual.error);
+        assert.equal((await f.book({ ...request, manualPayment: true, idempotencyKey: 'manual' })).result.bookingId, manual.result.bookingId);
+        const contenders = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+            f.book({ ...request, idempotencyKey: `paper-${i}` })));
+        const winners = contenders.filter(result => !result.error);
+        assert.equal(winners.length, 1);
+        const paid = winners[0].result.bookingId;
+        assert.equal((await f.booking(paid)).totalAmount, 50000);
+        await assert.rejects(drafts.update(gala, { revision: 2, settings: { ...galaSettings, admissionCap: 1 } }), /current paid and held/);
+        await sales.change({ action: 'open', eventId, revision: 1, selectedEventId: gala }, actor);
+        await f.repo.markManualBookingPaid(manual.result.bookingId, actor);
+        await f.pay(paid);
+        assert.equal((await f.pay(paid)).alreadyPaid, true);
+        assert.equal((await f.booking(paid)).eventId, gala);
+        assert.equal((await f.booking(manual.result.bookingId)).paymentStatus, 'PAID');
+        assert.equal((await f.store.collection(`seats${gala}`).get()).size, 0);
+        assert.equal((await f.read('systemSettings/global')).currentEventId, eventId);
+        const model = require('../src/services/TicketRedemptionModel');
+        const booking = { id: paid, ...await f.booking(paid) };
+        const allowances = model.allowancesFor(booking, await f.read(`events/${gala}`));
+        assert.equal(allowances.length, 1);
+        assert.equal(allowances[0].quantities.admission, 1);
+        assert.equal(allowances[0].blockedReason, null);
+    });
+    if (results.some(result => result.status === 'FAIL')) process.exitCode = 1;
     console.log(JSON.stringify({ emulator: '127.0.0.1:8082', externalPaymentAndEmail: 'substituted', passed: results.filter(r => r.status === 'PASS').length, failed: results.filter(r => r.status === 'FAIL').length, results }, null, 2));
 })().catch(error => { console.error(error); process.exitCode = 1; });

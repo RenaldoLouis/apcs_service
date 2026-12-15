@@ -5,7 +5,7 @@ const PaperRepository = require('./PaperRepository');
 const { failPublicTicketBooking, expirePublicTicketBooking } = require('./PublicTicketFailureRepository');
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 const { salesSelection, saleAvailability, ticketEligibility, allowedTiersToday,
-    requireSaleBinding, assertAvailable } = require('../services/TicketSales');
+    requireSaleBinding, assertAvailable, changed, capacityDocumentId, admissionFor, ADMISSION_TIER } = require('../services/TicketSales');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const LOCK_DURATION_MS = 30 * 60 * 1000; // 30 minutes in milliseconds
@@ -26,7 +26,6 @@ const physicalSeatKey = (eventId, seat) => [
     normalizeSeatPart(seat.row),
     String(seat.number ?? '').trim(),
 ].join('|');
-const capacityDocumentId = (eventId, venue, date, session) => safeDocumentId(`${eventId}|${venue}|${date}|${session}|paid`);
 const isMasterclassTicketId = ticketId => /master[ _-]?class/i.test(String(ticketId || ''));
 const normalizedCheckoutFingerprint = ({
     eventId, registrantId, buyerName, userEmail, userPhone, venue, date, session,
@@ -50,6 +49,10 @@ const normalizedCheckoutFingerprint = ({
 });
 
 const getAuthoritativeSessionType = (eventData, venue, date, session) => {
+    const admission = admissionFor(eventData);
+    if (admission && admission.venueId === venue && admission.date === date && admission.time === session) {
+        return { type: 'general_admission', session: admission };
+    }
     const matches = (eventData.orchestraSessions || []).filter(item =>
         item.venue === venue && item.date === date && item.time === session);
     if (matches.length) return { type: 'orchestra', session: matches[0] };
@@ -146,6 +149,7 @@ const getPublicTicketSeats = async (query, callback) => {
         const { sale, event: eventSnap } = await getSalesContext(query);
         const eventId = sale.eventId;
         assertAvailable(sale, eventSnap.data());
+        if (admissionFor(eventSnap.data())) return callback(null, []);
         if (!competitionSalesOpen(eventSnap.data())) {
             const separator = sessionId.indexOf('_');
             const date = sessionId.slice(0, separator);
@@ -220,7 +224,7 @@ const createPublicTicketBooking = async (body, callback) => {
         let verifiedRegistrantName = '';
         let bookingType = requestedBookingType || (registrantId ? 'winner' : 'public_legacy');
         const paymentMode = manualPayment === true ? 'manual' : 'paper_id';
-        if (!['winner', 'public_competition', 'public_orchestra', 'public_legacy'].includes(bookingType)
+        if (!['winner', 'public_competition', 'public_orchestra', 'public_legacy', 'general_admission'].includes(bookingType)
             || requestedBookingType === 'public_legacy') {
             throw new Error('Invalid booking type.');
         }
@@ -232,6 +236,16 @@ const createPublicTicketBooking = async (body, callback) => {
         const eventId = sale.eventId;
         const eventRef = db.collection('events').doc(eventId);
         const eventData = eventSnap.data();
+        const admission = admissionFor(eventData);
+        const generalAdmission = bookingType === 'general_admission';
+        if (Boolean(admission) !== generalAdmission) throw changed();
+        if (generalAdmission && (registrantId || (selectedSeatIds || []).length || (addOnIds || []).length
+            || !Array.isArray(tickets) || tickets.length !== 1 || tickets[0]?.id !== ADMISSION_TIER
+            || !Number.isSafeInteger(tickets[0].quantity) || tickets[0].quantity < 1
+            || tickets[0].quantity > admission.cap || venue !== admission.venueId
+            || date !== admission.date || session !== admission.time)) {
+            throw new AppError('Select valid admission tickets for the current event.', 400);
+        }
         assertAvailable(sale, eventData);
         const allowedTiers = allowedTiersToday(ticketEligibility(settings, eventData));
 
@@ -276,6 +290,8 @@ const createPublicTicketBooking = async (body, callback) => {
             tierPriceMap[t.id] = t.venuePrices?.[venue] ?? null; 
         });
 
+        if (admission) tierPriceMap[ADMISSION_TIER] = admission.price;
+
         const addOnPriceMap = {};
         (eventData.addOns || []).forEach(a => { addOnPriceMap[a.id] = { price: a.price, name: a.name }; });
 
@@ -283,7 +299,7 @@ const createPublicTicketBooking = async (body, callback) => {
         (eventData.venues || []).forEach(v => { venueMap[v.id] = v.label || v.id; });
         const authoritativeSession = getAuthoritativeSessionType(eventData, venue, date, session);
         const selectedVenue = (eventData.venues || []).find(item => item.id === venue);
-        if (!selectedVenue || (authoritativeSession.type !== 'orchestra'
+        if (!selectedVenue || (!generalAdmission && authoritativeSession.type !== 'orchestra'
             && !(selectedVenue.sessions?.[date] || []).includes(session))) {
             throw new Error('Selected venue session is unavailable.');
         }
@@ -336,7 +352,7 @@ const createPublicTicketBooking = async (body, callback) => {
             return acc;
         }, {});
         if (!ticketsQty) throw new Error('At least one ticket is required.');
-        if (bookingType !== 'winner' && Object.keys(ticketQuantities).some(id => !['presto', 'allegro'].includes(id))) {
+        if (!generalAdmission && bookingType !== 'winner' && Object.keys(ticketQuantities).some(id => !['presto', 'allegro'].includes(id))) {
             throw new Error('Public tickets must be Presto or Allegro.');
         }
         if (bookingType === 'public_competition'
@@ -364,8 +380,8 @@ const createPublicTicketBooking = async (body, callback) => {
                 const subtotal = price * ticket.quantity;
                 totalAmount += subtotal;
                 lineItems.push({
-                    name: `${(eventData.ticketTiers || []).find(tier => tier.id === ticket.id)?.name || ticket.id} Ticket`,
-                    description: `${ticket.quantity}x ${ticket.name} – ${venueMap[venue] || venue} | ${date} ${session}`,
+                    name: generalAdmission ? 'General admission' : `${(eventData.ticketTiers || []).find(tier => tier.id === ticket.id)?.name || ticket.id} Ticket`,
+                    description: `${ticket.quantity}x ${generalAdmission ? 'General admission' : ticket.name} – ${venueMap[venue] || venue} | ${date} ${session}`,
                     price: subtotal,
                     currency: 'IDR',
                 });
@@ -513,12 +529,16 @@ const createPublicTicketBooking = async (body, callback) => {
                 throw new Error('Session configuration changed. Please review your purchase.');
             }
             const currentVenue = (currentEventData.venues || []).find(item => item.id === venue);
-            if (!currentVenue || (currentSessionType.type !== 'orchestra'
+            if (!currentVenue || (!generalAdmission && currentSessionType.type !== 'orchestra'
                 && !(currentVenue.sessions?.[date] || []).includes(session))) {
                 throw new Error('Selected venue session is unavailable.');
             }
             // Orchestra admission capacity is staff-managed: the numbered competition layout is not its ceiling.
-            const capacityCounts = isAuthoritativeOrchestra ? null : getPaidCapacityByTier(currentVenue);
+            const currentAdmission = admissionFor(currentEventData);
+            if (generalAdmission && (!currentAdmission || currentSessionType.type !== 'general_admission'
+                || currentAdmission.price !== admission.price || currentAdmission.cap !== admission.cap)) throw changed();
+            const capacityCounts = generalAdmission ? { [ADMISSION_TIER]: currentAdmission.cap }
+                : isAuthoritativeOrchestra ? null : getPaidCapacityByTier(currentVenue);
             const migratedReservedByTier = getReservedCapacityByTier(sessionBookingsSnap.docs.map(doc => doc.data()));
             const reservedByTier = capacitySnap?.exists
                 ? (capacitySnap.data().reservedByTier || {}) : migratedReservedByTier;
@@ -587,7 +607,7 @@ const createPublicTicketBooking = async (body, callback) => {
                 // Orchestra counters remain an accurate transactional headcount without a ceiling.
                 const capacityData = {
                     eventId, venue, date, session, pool: 'paid', capacityByTier: capacityCounts,
-                    capacityPolicy: capacityCounts ? 'numbered_layout' : 'staff_managed',
+                    capacityPolicy: generalAdmission ? 'general_admission' : capacityCounts ? 'numbered_layout' : 'staff_managed',
                     reservedByTier: updatedReservedByTier, updatedAt: lockedAt,
                 };
                 if (capacitySnap?.exists) transaction.update(capacityRef, capacityData);
@@ -599,12 +619,13 @@ const createPublicTicketBooking = async (body, callback) => {
             transaction.set(bookingRef, {
                 eventId: eventId,
                 ticketingVersion: 2,
+                ...(eventData.ticketSaleSetup ? { eventTitle: eventData.title } : {}),
                 venueName: venueMap[venue],
                 performerCount,
-                orchestraAttendanceTickets: ['public_orchestra', 'public_competition_legacy'].includes(bookingType) ? 0 : ticketsQty,
+                orchestraAttendanceTickets: ['public_orchestra', 'public_competition_legacy', 'general_admission'].includes(bookingType) ? 0 : ticketsQty,
                 bookingType,
                 paymentMode,
-                seatingMode: isAuthoritativeOrchestra ? 'free' : 'numbered',
+                seatingMode: generalAdmission ? 'general_admission' : isAuthoritativeOrchestra ? 'free' : 'numbered',
                 registrantId: registrantId || '',
                 registrantName: verifiedRegistrantName,
                 buyerName,
@@ -617,7 +638,7 @@ const createPublicTicketBooking = async (body, callback) => {
                 orchestraSessionId: orchestraSessionId || '',
                 isOrchestra: isAuthoritativeOrchestra,
                 isMasterclass: isAuthoritativeMasterclass,
-                tickets: Object.entries(ticketQuantities).map(([id, quantity]) => ({ id, quantity, name: (eventData.ticketTiers || []).find(tier => tier.id === id)?.name || id, priceEach: tierPriceMap[id] })),
+                tickets: Object.entries(ticketQuantities).map(([id, quantity]) => ({ id, quantity, name: generalAdmission ? 'General admission' : (eventData.ticketTiers || []).find(tier => tier.id === id)?.name || id, priceEach: tierPriceMap[id] })),
                 selectedSeatIds: selectedSeatIds || [],
                 orchestraSelectedSeatIds: orchestraSelectedSeatIds || [],
                 physicalSeatKeys: physicalKeys,
@@ -788,6 +809,17 @@ const handlePublicTicketWebhookPaid = async (bookingId, payloadData, options = {
             throw paymentError(`Payment amount does not match booking ${bookingId}.`, 'PAYMENT_AMOUNT_MISMATCH');
         }
 
+        if (booking.bookingType === 'general_admission') {
+            const reservation = booking.capacityReservation;
+            const capacity = reservation?.capacityId
+                ? await transaction.get(db.collection(CAPACITY_COLLECTION).doc(reservation.capacityId)) : null;
+            const count = reservation?.byTier?.[ADMISSION_TIER];
+            if (!Number.isSafeInteger(count) || count < 1 || capacity?.data()?.eventId !== booking.eventId
+                || (capacity?.data()?.reservedByTier?.[ADMISSION_TIER] || 0) < count) {
+                throw paymentError('This booking no longer has its admission reservation.', 'BOOKING_RELEASED');
+            }
+        }
+
         const seatIds = [...new Set([...(booking.selectedSeatIds || []), ...(booking.orchestraSelectedSeatIds || [])])];
         const seatRefs = seatIds.map(seatId => db.collection(`seats${booking.eventId}`).doc(seatId));
         const seats = seatRefs.length ? await transaction.getAll(...seatRefs) : [];
@@ -924,7 +956,7 @@ const getEligibleWinners = async (query, callback) => {
         const eventId = sale.eventId;
         assertAvailable(sale, eventSnap.data());
         const allowedTiers = allowedTiersToday(ticketEligibility(settings, eventSnap.data()));
-        if (eventSnap.exists && !competitionSalesOpen(eventSnap.data())) {
+        if (admissionFor(eventSnap.data()) || !competitionSalesOpen(eventSnap.data())) {
             return callback(null, { winners: [], allowedTiers: allowedTiers || [], eligibilityEnabled: !!allowedTiers });
         }
 

@@ -2936,6 +2936,7 @@ async function sendManualTicketPaymentInstructions(booking) {
     }).format(Number(booking.totalAmount || 0));
     const { subject, html } = getTemplate('PAYMENT_INFO_OPTIONS', {
         ticketBooking: true,
+        eventTitle: escapeTicketHtml(booking.eventTitle),
         name: escapeTicketHtml(booking.buyerName || booking.userName || ''),
         price: escapeTicketHtml(amount),
         competitionCategory: escapeTicketHtml(`${ticketSummary} — ${display.venueName} | ${booking.date} ${display.session}`),
@@ -2949,7 +2950,7 @@ async function sendManualTicketPaymentInstructions(booking) {
     });
 }
 
-async function sendPublicSeatHoldEmail({ to, name, registrantName, venueName, date, session, paymentUrl, lockExpiresAt, eventId, venue, bookingType, isOrchestra, isMasterclass }) {
+async function sendPublicSeatHoldEmail({ to, name, registrantName, venueName, date, session, paymentUrl, lockExpiresAt, eventId, venue, bookingType, eventTitle, isOrchestra, isMasterclass }) {
     const display = await getTicketDisplayDetails({ eventId, venue, venueName, date, session, bookingType, isOrchestra, isMasterclass });
     const deadline = new Date(lockExpiresAt).toLocaleString('en-GB', {
         timeZone: 'Asia/Jakarta',
@@ -2959,11 +2960,13 @@ async function sendPublicSeatHoldEmail({ to, name, registrantName, venueName, da
     }) + ' WIB (UTC+7)';
 
     const html = getTemplate('publicSeatHold', {
-        name,
-        registrantName,
-        venueName,
-        date,
-        session: display.session,
+        name: escapeTicketHtml(name),
+        registrantName: escapeTicketHtml(registrantName),
+        venueName: escapeTicketHtml(display.venueName),
+        date: escapeTicketHtml(date),
+        session: escapeTicketHtml(display.session),
+        generalAdmission: bookingType === 'general_admission',
+        eventTitle: escapeTicketHtml(eventTitle),
         paymentUrl,
         deadline
     });
@@ -2971,7 +2974,9 @@ async function sendPublicSeatHoldEmail({ to, name, registrantName, venueName, da
     const mailOptions = {
         from: '"APCS Music" <hello@apcsmusic.com>',
         to,
-        subject: 'Your APCS 2026 Seat is Held – Complete Payment Within 30 Minutes',
+        subject: eventTitle
+            ? `Your ${eventTitle.replace(/[\r\n]/g, ' ')} tickets are held — complete payment within 30 minutes`
+            : 'Your APCS 2026 Seat is Held – Complete Payment Within 30 Minutes',
         html
     };
 
@@ -3014,6 +3019,7 @@ async function sendPublicBookingConfirmationEmail(bookingData) {
     const totalAmountFormatted = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(totalAmount);
 
     const html = getTemplate('publicBookingConfirmation', {
+        eventTitle: escapeTicketHtml(bookingData.eventTitle),
         userName: escapeTicketHtml(buyerName || userName),
         registrantName: escapeTicketHtml(registrantName),
         venueName: escapeTicketHtml(venueName),
@@ -3028,7 +3034,7 @@ async function sendPublicBookingConfirmationEmail(bookingData) {
     const mailOptions = {
         from: '"APCS Music" <hello@apcsmusic.com>',
         to: userEmail,
-        subject: 'Payment Confirmed — Your APCS 2026 Gala Concert Tickets',
+        subject: `Payment Confirmed — Your ${(bookingData.eventTitle || 'APCS 2026 Gala Concert').replace(/[\r\n]/g, ' ')} Tickets`,
         html
     };
 

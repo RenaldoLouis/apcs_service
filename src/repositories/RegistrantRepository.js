@@ -51,36 +51,31 @@ const postRegistrant = async (body, callback) => {
             );
         }
 
-        // 2. Generate Unique ID with Retry Logic
+        // The public ticket sale and competition registration can target different events.
+        const settingsRef = db.collection('systemSettings').doc('global');
         let customId;
-        let isUnique = false;
-        let attempts = 0;
-        const MAX_ATTEMPTS = 5; // Safety break
-
-        while (!isUnique && attempts < MAX_ATTEMPTS) {
-            customId = nanoid();
-
-            // Check if this ID already exists
-            const docRef = db.collection("Registrants2025").doc(customId);
-            const docSnap = await docRef.get();
-
-            if (!docSnap.exists) {
-                isUnique = true;
-            } else {
-                attempts++;
-                console.warn(`ID Collision detected: ${customId}. Retrying... (${attempts}/${MAX_ATTEMPTS})`);
-            }
+        for (let attempt = 0; attempt < 5 && !customId; attempt++) {
+            const ref = db.collection('Registrants2025').doc(nanoid());
+            customId = await db.runTransaction(async transaction => {
+                const [settingsSnap, existing] = await Promise.all([transaction.get(settingsRef), transaction.get(ref)]);
+                const settings = settingsSnap.data() || {};
+                const eventId = settings.currentEventId;
+                if (typeof eventId !== 'string' || !eventId || eventId.includes('/') || settings.isRegistrationEnabled === false) {
+                    throw new AppError('Competition registration is currently closed.', 409);
+                }
+                if (dataToSave.eventId && dataToSave.eventId !== eventId) {
+                    throw new AppError('The registration event changed. Refresh the page before submitting.', 409);
+                }
+                const event = await transaction.get(db.collection('events').doc(eventId));
+                if (event.data()?.ticketSaleSetup?.preset === 'general_admission') {
+                    throw new AppError('Competition registration is currently closed.', 409);
+                }
+                if (existing.exists) return null;
+                transaction.set(ref, { ...dataToSave, eventId, createdAt: new Date() });
+                return ref.id;
+            });
         }
-
-        if (!isUnique) {
-            throw new AppError("Server busy: Unable to generate registration ID. Please try again.", 500);
-        }
-
-        // 3. Save Data using the verified unique ID
-        await db.collection("Registrants2025").doc(customId).set({
-            ...dataToSave,
-            createdAt: new Date(), // Ensure server timestamp consistency
-        });
+        if (!customId) throw new AppError('Unable to generate a registration ID. Please try again.', 500);
 
         const returnedObject = {
             id: customId

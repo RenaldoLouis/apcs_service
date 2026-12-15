@@ -149,6 +149,7 @@ router.post('/ticket-sales/:eventId/prepare', requireTicketingAdmin, TicketSales
 router.get('/systemSettings/global', SystemSettingsController.getGlobalSettings);
 router.post('/systemSettings/global', (req, res, next) => {
     const adminFields = [
+        'currentEventId', 'isRegistrationEnabled', 'ticketEligibility',
         'registrationClosedHeading', 'registrationClosedMessage',
         'homePopupEnabled', 'homePopupHeading', 'homePopupMessage', 'homePopupButtonLabel', 'copyrightText',
     ];

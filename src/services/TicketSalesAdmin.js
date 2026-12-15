@@ -1,15 +1,24 @@
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 const { eventKey, setupIssues } = require('./TicketEventDrafts');
-const { salesSelection, saleAvailability, todayInJakarta } = require('./TicketSales');
+const { salesSelection, saleAvailability, todayInJakarta, admissionFor } = require('./TicketSales');
 
 const fail = (message, status = 400) => new AppError(message, status);
 
 function openingIssues(event, eventId, selection) {
-    if (!event) return ['Prepare the event from its competition draft first.'];
+    if (!event) return ['Prepare the event from its draft first.'];
     if (!event.ticketSaleSetup && eventId !== selection.legacyEventId) {
         return ['This event has no managed ticket sale setup.'];
     }
     const issues = [];
+    const admission = admissionFor(event);
+    if (admission) {
+        if (event.ticketSaleSetup.salesEnd < todayInJakarta() || admission.date < todayInJakarta()) {
+            issues.push('The sale or event date has passed.');
+        }
+        if (!Number.isSafeInteger(admission.cap) || admission.cap < 1 ||
+            !Number.isSafeInteger(admission.price) || admission.price < 1) issues.push('Set the admission capacity and price.');
+        return issues;
+    }
     const state = event.competitionScheduleState;
     if (state?.resetInProgress || ((event.ticketSaleSetup || state) && state?.status !== 'ready')) {
         issues.push('Publish the competition plan, generate seats, and choose Verify seats and mark ready in Session Assignment.');
@@ -53,7 +62,7 @@ function createTicketSalesAdmin({ db, timestamp }) {
                 ]);
                 if (!draftSnap.exists) throw fail('Event draft not found.', 404);
                 const draft = draftSnap.data();
-                if (draft.preset !== 'competition') throw fail('General admission will be enabled in the next ticketing step.');
+                const competition = draft.preset === 'competition';
                 if (revision !== draft.revision) throw fail('The draft changed. Reload it before preparing the event.', 409);
                 if (eventSnap.exists) {
                     if (eventSnap.data().ticketSaleSetup?.draftRevision === revision) return { eventId };
@@ -77,14 +86,19 @@ function createTicketSalesAdmin({ db, timestamp }) {
                     ticketTiers: settings.ticketTiers,
                     addOns: [],
                     orchestraSessions: [],
-                    competitionScheduleState: { status: 'draft', revision: 0 },
+                    ...(competition ? { competitionScheduleState: { status: 'draft', revision: 0 } } : {}),
                     ticketSaleSetup: {
+                        preset: draft.preset,
+                        ...(!competition ? { admission: {
+                            venueId: settings.venues[0].id, date: settings.admissionDate, time: settings.admissionTime,
+                            cap: settings.admissionCap, price: settings.admissionPrice,
+                        } } : {}),
                         draftRevision: revision, salesStart: settings.salesStart, salesEnd: settings.salesEnd,
                         brandingUrl: settings.brandingUrl, buyerCopy: settings.buyerCopy,
                         ticketEligibility: { enabled: settings.eligibility.length > 0, schedule: settings.eligibility },
                     },
                 });
-                transaction.set(planRef, { eventId, status: 'draft', revision: 0, draftSlots: [] });
+                if (competition) transaction.set(planRef, { eventId, status: 'draft', revision: 0, draftSlots: [] });
                 return { eventId };
             });
         },

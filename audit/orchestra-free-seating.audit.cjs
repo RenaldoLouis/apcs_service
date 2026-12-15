@@ -211,7 +211,7 @@ test('ORCHESTRA: assignment email uses booking categories, formatted session and
     const pendingHtml = attendanceHtml(booking, null);
     assert.match(pendingHtml, /<strong>Orchestra &amp; Awarding Seating<\/strong>/);
     assert.match(pendingHtml, /<strong>Seating<\/strong>: Free Seating · Redeem your orchestra ticket at the venue\./);
-    assert.match(pendingHtml, /The orchestra and awarding session assignments, including the venue, date, and time, will be sent by email on <strong>19 October 2026<\/strong>\./);
+    assert.match(pendingHtml, /The orchestra and awarding session assignments, including the venue, date, and time, are sent via email on <strong>19 October 2026<\/strong>\./);
     const assignment = { bookingIds: ['b1'], venueName: 'Titan Theatre', date: '2026-11-15', time: '15:30-17:30', paidTicketCount: 5, performerCount: 4, quantity: 9 };
     const html = assignmentEmail(booking, assignment);
     assert.match(html, /Titan Theatre/); assert.match(html, /15 November 2026/); assert.match(html, /15:30–17:30/); assert.match(html, /&lt;script&gt;/);

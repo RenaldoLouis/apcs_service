@@ -539,7 +539,7 @@ const templates = {
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>Your Seat is Held</title>
+                <title>${data.generalAdmission ? 'Your tickets are held' : 'Your Seat is Held'}</title>
                 <style>
                     ${commonCss}
                     .alert-box { background: #fff3cd; border: 1px solid #ffeeba; border-radius: 8px; padding: 16px 20px; margin: 24px 0; }
@@ -557,14 +557,14 @@ const templates = {
                         <div class="content">
                             <p>Dear <strong>${data.name}</strong>,</p>
                             ${data.registrantName ? `<p style="margin-top: -10px; color: #555; font-size: 14px;">Paying for Registrant: <strong>${data.registrantName}</strong></p>` : ''}
-                            <p>Your selected seat(s) are now <strong>temporarily reserved</strong> for you.</p>
+                            <p>${data.generalAdmission ? 'Your general-admission tickets' : 'Your selected seat(s)'} are now <strong>temporarily reserved</strong> for you.</p>
 
                             <div class="alert-box">
                                 <p>Complete your payment before <strong>${data.deadline}</strong>.<br>
-                                After this time, APCS will request invoice cancellation. Your seats remain held until Paper.id confirms payment or cancellation.</p>
+                                After this time, APCS will request invoice cancellation. Your ${data.generalAdmission ? 'tickets' : 'seats'} remain held until Paper.id confirms payment or cancellation.</p>
                             </div>
 
-                            <p><strong>Booking Details:</strong></p>
+                            <p><strong>${data.eventTitle || 'Booking Details'}</strong></p>
                             <div class="info-row"><span class="info-label">Venue</span><span class="info-value">${data.venueName}</span></div>
                             <div class="info-row"><span class="info-label">Date</span><span class="info-value">${data.date}</span></div>
                             <div class="info-row"><span class="info-label">Session</span><span class="info-value">${data.session}</span></div>
@@ -659,7 +659,7 @@ const templates = {
 
                             <p>Dear <strong>${data.userName}</strong>,</p>
                             ${data.registrantName ? `<p style="margin-top: -10px; color: #555; font-size: 14px;">Paying for Registrant: <strong>${data.registrantName}</strong></p>` : ''}
-                            <p>Thank you! Your payment has been received and your tickets for the <strong>APCS 2026 Gala Concert</strong> are now <strong>confirmed</strong>.</p>
+                            <p>Thank you! Your payment has been received and your tickets for the <strong>${data.eventTitle || 'APCS 2026 Gala Concert'}</strong> are now <strong>confirmed</strong>.</p>
 
                             <div class="ticket-card">
                                 <div class="info-row"><span class="info-label">Booking ID</span><span class="info-value">${data.bookingId}</span></div>
@@ -719,7 +719,7 @@ const templates = {
                         ${generateCommonHeader()}
                         <div class="content">
                             <p>Dear <strong>${data.name}</strong>,</p>
-                            <p>We would like to share the payment information for your APCS Music Competition ${data.ticketBooking ? 'ticket booking' : 'registration'}. You may choose one of the following payment methods:</p>
+                            <p>We would like to share the payment information for your ${data.eventTitle || 'APCS Music Competition'} ${data.ticketBooking ? 'ticket booking' : 'registration'}. You may choose one of the following payment methods:</p>
 
                             <div class="ref-box" style="margin-bottom: 20px; margin-top: 0;">
                                 <h3 style="margin-top: 0; margin-bottom: 15px; color: #333; border-bottom: 1px solid #adc6ff; padding-bottom: 5px;">${data.ticketBooking ? 'Ticket Booking Details' : 'Registration Details'}</h3>

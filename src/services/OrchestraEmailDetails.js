@@ -4,6 +4,7 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '
 const ticketCount = booking => (booking.tickets || []).reduce((sum, ticket) => sum + Number(ticket.quantity || 0), 0);
 function attendanceHtml(booking, assignment, { includeCompetition = true } = {}) {
     if (booking.ticketingVersion !== 2) return '';
+    if (booking.bookingType === 'general_admission') return '<p><strong>General admission. Present your booking at the venue entrance.</strong></p>';
     if (booking.seatingMode === 'free') return '<p><strong>Free seating within your Presto or Allegro category. No numbered seat selection.</strong></p>';
     const unassigned = Math.max(0, ticketCount(booking) - (booking.selectedSeatIds || []).length);
     const competition = includeCompetition && unassigned ? `<p>${unassigned} competition ticket(s) awaiting seat assignment.</p>` : '';
