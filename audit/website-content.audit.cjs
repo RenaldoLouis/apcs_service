@@ -152,3 +152,34 @@ test('rejects invalid About profiles and Contact destinations', async () => {
         await assert.rejects(service.update({ action: 'publish', revision: 0, content }), { statusCode: 400 });
     }
 });
+
+test('publishes gallery media, public achiever profiles and registration presentation in one snapshot', async () => {
+    const { service } = setup();
+    const content = {
+        galleryAlbums: [{ id: 'THE SOUND OF ASIA', label: { en: 'Sound of Asia' }, year: '2025',
+            photos: [{ url: 'https://media.example/photo.jpg', caption: { id: 'Konser' } }] }],
+        achieverSapphire: [{ title: { en: 'Sapphire profile' }, image: { asset: 'sapphirePortrait1' }, events: ['2025 The Sound of Asia'] }],
+        achieverDiamond: [],
+        achieverAwardLinks: [{ group: 'Sound of Asia', label: { en: 'Gold' }, link: 'https://example.org/gold' }],
+        registrationDocuments: [{ category: 'Piano', rules: 'https://example.org/rules', showFees: true, fees: 'https://example.org/fees' }],
+        registrationClosedHeading: { en: 'New public notice' },
+    };
+    await service.update({ action: 'save', revision: 0, content });
+    assert.deepEqual(await service.publicContent(), { content: {} });
+    await service.update({ action: 'publish', revision: 1, content });
+    assert.deepEqual(await service.publicContent(), { content });
+});
+
+test('rejects ambiguous albums, missing photo URLs and attempts to publish operational registration fields', async () => {
+    const { service } = setup();
+    for (const content of [
+        { galleryAlbums: [{ id: 'a' }, { id: 'a' }] },
+        { galleryAlbums: [{ id: 'a', label: { en: 'Album' }, photos: [{}] }] },
+        { galleryAlbums: [{ id: 'a', label: { en: 'Album' }, video: 'javascript:alert(1)' }] },
+        { registrationDocuments: [{ category: 'Piano' }, { category: 'Piano' }] },
+        { isRegistrationEnabled: true },
+        { registrationPrice: 0 },
+    ]) {
+        await assert.rejects(service.update({ action: 'publish', revision: 0, content }), { statusCode: 400 });
+    }
+});

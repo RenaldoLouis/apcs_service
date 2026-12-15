@@ -1,6 +1,50 @@
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 
 const fields = {
+    galleryFeaturing: 'localized',
+    achieverHero: 'image',
+    achieverLogo: 'image',
+    achieverDiamondLogo: 'image',
+    achieverAwardLogo: 'image',
+    achieverHighlightLabel: 'localized',
+    achieverHighlightTitle: 'localized',
+    achieverWatchButton: 'localized',
+    achieverVideoLink: 'link',
+    achieverSapphireHeading: 'localized',
+    achieverSapphireSubtitle: 'localized',
+    achieverSapphireIntro: 'localized',
+    achieverSapphireDetail: 'localized',
+    achieverSapphireClosing: 'localized',
+    achieverDiamondHeading: 'localized',
+    achieverDiamondSubtitle: 'localized',
+    achieverDiamondIntro: 'localized',
+    achieverDiamondDetail: 'localized',
+    achieverDiamondClosing: 'localized',
+    achieverAwardHeading: 'localized',
+    registrationHeading: 'localized',
+    registrationPoster: 'image',
+    registrationDeadline: 'localized',
+    registrationInstructions: 'localized',
+    registrationNotesHeading: 'localized',
+    registrationAgeNote: 'localized',
+    registrationResidence: 'localized',
+    registrationDisclaimer: 'localized',
+    registrationClosedHeading: 'localized',
+    registrationClosedMessage: 'localized',
+    registrationClosedButton: 'localized',
+    registrationHelpLink: 'link',
+    registrationPaymentHeading: 'localized',
+    registrationPaymentHelp: 'localized',
+    registrationPaymentSuccess: 'localized',
+    registrationPaymentComplete: 'localized',
+    registrationInvoiceButton: 'localized',
+    loginBadge: 'localized',
+    loginHeading: 'localized',
+    loginSubtitle: 'localized',
+    loginFormHeading: 'localized',
+    loginFormSubtitle: 'localized',
+    galleryAlbums: 'albums', achieverSapphire: 'achievers', achieverDiamond: 'achievers',
+    achieverAwardLinks: 'awardLinks', registrationDocuments: 'registrationDocs',
     aboutHero: 'image',
     aboutHeroLogo: 'image',
     aboutLogo: 'image',
@@ -75,7 +119,7 @@ function validate(value, type, key) {
     if (type === 'image') {
         const image = checkedRecord(value, { url: 'url', alt: 'localized', asset: 'asset' }, key);
         if ((!image.url && !image.alt && !image.asset) || (image.url && image.asset) ||
-            (image.asset && !/^(featuredEvents|juries|aboutGuests|aboutEnsembles|aboutJurists)\.\d+\.image$/.test(key))) throw invalid(key);
+            (image.asset && !/^(featuredEvents|juries|aboutGuests|aboutEnsembles|aboutJurists|galleryAlbums|achieverSapphire|achieverDiamond)\.\d+\.image$/.test(key))) throw invalid(key);
         return image;
     }
     if (type === 'countries') {
@@ -84,6 +128,28 @@ function validate(value, type, key) {
         if (!Array.isArray(value) || value.length > 8 || new Set(value).size !== value.length ||
             value.some(code => !supported.has(code))) throw invalid(key);
         return value;
+    }
+    if (type === 'events') {
+        if (!Array.isArray(value) || value.length > 35) throw invalid(key);
+        return value.map((item, index) => text(item, `${key}.${index}`, 160));
+    }
+    const rowSchemas = {
+        albums: { id: 'shortText', year: 'shortText', label: 'localized', heading: 'localized', subtitle: 'localized',
+            featuring: 'localized', image: 'image', video: 'url', hideVideo: 'boolean', photos: 'photos' },
+        photos: { url: 'url', caption: 'localized' },
+        achievers: { title: 'localized', city: 'shortText', country: 'shortText', events: 'events', image: 'image', link: 'link' },
+        awardLinks: { group: 'shortText', label: 'localized', link: 'link' },
+        registrationDocs: { category: 'shortText', rules: 'link', fees: 'link', showFees: 'boolean' },
+    };
+    if (own(rowSchemas, type)) {
+        const limits = { albums: 48, photos: 500, achievers: 500, awardLinks: 100, registrationDocs: 30 };
+        if (!Array.isArray(value) || value.length > limits[type]) throw invalid(key);
+        const rows = value.map((row, index) => checkedRecord(row, rowSchemas[type], `${key}.${index}`));
+        const identity = type === 'albums' ? 'id' : type === 'registrationDocs' ? 'category' : null;
+        if (identity && (rows.some(row => !row[identity]) || new Set(rows.map(row => row[identity])).size !== rows.length)) {
+            throw invalid(key);
+        }
+        return rows;
     }
     if (type === 'profiles') {
         if (!Array.isArray(value) || value.length > 64) throw invalid(key);
@@ -103,7 +169,7 @@ function validate(value, type, key) {
         return rows;
     }
     const result = text(value, key, type === 'text' ? 2000 : type === 'shortText' ? 80 : 1200);
-    if (type === 'asset' && !/^(eventBanner[1234678]|juryPortrait[1-5]|aboutGuest(?:[1-9]|1[0-9])|aboutEnsemble[1-4]|aboutJurist(?:[0-9]|[12][0-9]|3[01]))$/.test(result)) throw invalid(key);
+    if (type === 'asset' && !/^(eventBanner[1234678]|juryPortrait[1-5]|aboutGuest(?:[1-9]|1[0-9])|aboutEnsemble[1-4]|aboutJurist(?:[0-9]|[12][0-9]|3[01])|sapphirePortrait(?:[1-9]|[12][0-9]|3[0-7]))$/.test(result)) throw invalid(key);
     if (type === 'navKey' && !navKeys.includes(result)) throw invalid(key);
     if (type === 'email' && !/^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(result)) throw invalid(key);
     if (type === 'url' || type === 'link') {
@@ -145,6 +211,19 @@ function createWebsiteContentService({ db, uploadImage }) {
             }
             const nextContent = action === 'restore' ? undefined : checkedRecord(content, fields);
             if (action === 'publish') {
+                if (nextContent.galleryAlbums?.some(album => !(album.label?.en || album.label?.id) ||
+                    album.photos?.some(photo => !photo.url))) {
+                    throw new AppError('Each gallery album needs a label and each listed photo needs a URL.', 400);
+                }
+                for (const key of ['achieverSapphire', 'achieverDiamond']) {
+                    if (nextContent[key]?.some(row => !row.title?.en && !row.title?.id)) {
+                        throw new AppError('Each achiever profile needs a name.', 400);
+                    }
+                }
+                if (nextContent.achieverAwardLinks?.some(row => !row.group || !row.link || !(row.label?.en || row.label?.id))) {
+                    throw new AppError('Each award link needs an event name, label and destination.', 400);
+                }
+
                 for (const key of ['aboutGuests', 'aboutEnsembles', 'aboutJurists']) {
                     if (nextContent[key]?.some(row => !row.title?.en && !row.title?.id)) {
                         throw new AppError('Each About profile needs a name.', 400);
