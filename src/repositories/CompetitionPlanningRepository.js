@@ -1,3 +1,4 @@
+const { ticketEligibility } = require('../services/TicketSales');
 const { randomUUID } = require('crypto');
 const { db, admin } = require('../configs/firebase-init');
 const { isDisplayTime } = require('../utils/competitionDisplayTime');
@@ -560,7 +561,7 @@ async function markReady(eventId, actor) {
     const expectedAttendance = attendanceOnlyIds(allGroups).sort().join('|');
     const publishedAttendance = [...(assignmentSnap.data()?.attendanceOnlyRegistrantIds || [])].sort().join('|');
     if (expectedAttendance !== publishedAttendance) issues.push('Orchestra attendance groups differ from the published ticketing projection.');
-    const eligibility = settingsSnap.data()?.ticketEligibility;
+    const eligibility = ticketEligibility(settingsSnap.data() || {}, event);
     if (eligibility?.enabled && !(eligibility.schedule || []).some(day =>
       Array.isArray(day.allowedTiers) && day.allowedTiers.length > 0)) {
       issues.push('Ticket sale eligibility schedule has no allowed tiers.');

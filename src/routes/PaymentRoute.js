@@ -140,6 +140,11 @@ router.get('/website-content/admin', requireTicketingAdmin, WebsiteContentContro
 router.post('/website-content/admin', requireTicketingAdmin, WebsiteContentController.update);
 router.post('/website-content/admin/image', requireTicketingAdmin, WebsiteContentController.image);
 
+const TicketSalesController = require('../controllers/TicketSalesController');
+router.get('/ticket-sales', requireTicketingAdmin, TicketSalesController.inspect);
+router.post('/ticket-sales', requireTicketingAdmin, TicketSalesController.change);
+router.post('/ticket-sales/:eventId/prepare', requireTicketingAdmin, TicketSalesController.prepare);
+
 // --- System Settings ---
 router.get('/systemSettings/global', SystemSettingsController.getGlobalSettings);
 router.post('/systemSettings/global', (req, res, next) => {

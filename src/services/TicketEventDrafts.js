@@ -169,9 +169,10 @@ function createTicketEventDraftService({ db, documentId }) {
             return { items, nextCursor: snapshot.docs.length > 20 ? items.at(-1).eventId : null };
         },
         async get(id) {
-            const snapshot = await drafts.doc(eventKey(id)).get();
+            const eventId = eventKey(id);
+            const [snapshot, live] = await Promise.all([drafts.doc(eventId).get(), events.doc(eventId).get()]);
             if (!snapshot.exists) throw fail('Event draft not found.', 404);
-            return response(snapshot.data());
+            return { ...response(snapshot.data()), prepared: live.exists };
         },
         async create(body) {
             const eventId = eventKey(body.eventId);
@@ -205,16 +206,34 @@ function createTicketEventDraftService({ db, documentId }) {
             return db.runTransaction(async txn => {
                 const [snapshot, live] = await Promise.all([txn.get(ref), txn.get(events.doc(eventId))]);
                 if (!snapshot.exists) throw fail('Event draft not found.', 404);
-                if (live.exists) throw fail('This ID is in use by an event. Draft settings cannot overwrite it.', 409);
                 const current = snapshot.data();
                 if (body.revision !== current.revision) throw fail('This draft changed. Reload it and review before saving.', 409);
-                const settings = normalizeSettings(body.settings, current.preset);
+                if (live.exists && !live.data().ticketSaleSetup) {
+                    throw fail('This ID is in use by an event. Draft settings cannot overwrite it.', 409);
+                }
+                const description = asObject(body.settings);
+                const settings = normalizeSettings(live.exists ? {
+                    ...current.settings, title: description.title, salesStart: description.salesStart,
+                    salesEnd: description.salesEnd, brandingUrl: description.brandingUrl,
+                    buyerCopy: description.buyerCopy, eligibility: description.eligibility,
+                } : body.settings, current.preset);
                 const draft = { ...current, settings, revision: current.revision + 1 };
+                if (live.exists) {
+                    if (!settings.salesStart || !settings.salesEnd) throw fail('Enter the sale start and end dates.');
+                    const globalRef = db.collection('systemSettings').doc('global');
+                    const sale = (await txn.get(globalRef)).data()?.ticketSales;
+                    txn.update(events.doc(eventId), { title: settings.title, ticketSaleSetup: {
+                        ...live.data().ticketSaleSetup, salesStart: settings.salesStart, salesEnd: settings.salesEnd,
+                        brandingUrl: settings.brandingUrl, buyerCopy: settings.buyerCopy,
+                        ticketEligibility: { enabled: settings.eligibility.length > 0, schedule: settings.eligibility },
+                    } });
+                    if (sale?.eventId === eventId) txn.update(globalRef, { 'ticketSales.revision': sale.revision + 1 });
+                }
                 txn.set(ref, draft);
-                return response(draft);
+                return live.exists ? { ...response(draft), prepared: true } : response(draft);
             });
         },
     };
 }
 
-module.exports = { createTicketEventDraftService };
+module.exports = { createTicketEventDraftService, eventKey, setupIssues };

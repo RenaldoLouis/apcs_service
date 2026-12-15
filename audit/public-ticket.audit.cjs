@@ -132,6 +132,7 @@ function fixture(options = {}) {
                 if (name.endsWith('/PaperRepository')) return paper;
                 if (name.endsWith('/PublicTicketFailureRepository')) return load('src/repositories/PublicTicketFailureRepository.js');
                 if (name.endsWith('/ErrorHandlerMiddleware')) return load('src/middlewares/ErrorHandlerMiddleware.js');
+                if (name.endsWith('/TicketSales')) return load('src/services/TicketSales.js');
                 if (name === 'jsonwebtoken') return {};
                 if (name.endsWith('/competitionDisplayTime')) return load('src/utils/competitionDisplayTime.js');
                 const extra = options.extraRequire && options.extraRequire(name, load);
@@ -1228,5 +1229,43 @@ test("GUEST PARITY: source year does not alter today's winner award eligibility 
         assert.ifError((await f.book({ bookingType: 'public_competition', registrantId: 'winner' })).error);
         f.records.get('systemSettings/global').ticketEligibility.schedule[0].allowedTiers = ['Gold'];
         assert.ifError((await f.book({ bookingType: 'winner', registrantId: 'winner' })).error);
+    }
+});
+
+test('CHANGEOVER: a switch after preflight rejects the cart before any hold or invoice', async () => {
+    const f = fixture({ beforeTransaction: ({ seed }) => seed('systemSettings/global', {
+        currentEventId: 'APCS2026', ticketSales: { eventId: 'APCS2027', status: 'open', revision: 1 },
+    }) });
+    f.seat();
+    const { error } = await f.book({ eventId: 'APCS2026', salesRevision: 0 });
+    assert.equal(error.code, 'TICKET_SALES_CHANGED');
+    assert.equal(f.records.get('seatsAPCS2026/seat-1').status, 'available');
+    assert.ok(!f.records.has('publicBookings/booking-1'));
+});
+
+test('CHANGEOVER: managed sale requires buyer binding and keeps eligibility on the selling event', async () => {
+    const f = fixture();
+    const settings = { currentEventId: 'APCS2027', ticketEligibility: { enabled: true, schedule: [] },
+        ticketSales: { eventId: 'APCS2026', revision: 4, status: 'open' } };
+    f.seed('systemSettings/global', settings);
+    const event = f.records.get('events/APCS2026');
+    event.competitionScheduleState = { status: 'ready' };
+    event.ticketSaleSetup = { salesStart: '2026-09-06', salesEnd: '2026-09-06', ticketEligibility: { enabled: false } };
+    assert.equal((await f.book()).error.code, 'TICKET_SALES_CHANGED');
+    const { error, result } = await f.book({ eventId: 'APCS2026', salesRevision: 4 });
+    assert.ifError(error);
+    assert.equal(f.records.get(`publicBookings/${result.bookingId}`).eventId, 'APCS2026');
+    f.seed('systemSettings/global', { ...settings, ticketSales: { eventId: 'APCS2027', status: 'open', revision: 5 } });
+    await assert.doesNotReject(() => f.repo.handlePublicTicketWebhookPaid(result.bookingId, paidInvoice(result.bookingId, 150000)));
+});
+
+test('CHANGEOVER: pause and sale dates prevent checkout with an otherwise valid binding', async () => {
+    const f = fixture();
+    const event = f.records.get('events/APCS2026');
+    event.competitionScheduleState = { status: 'ready' };
+    event.ticketSaleSetup = { salesStart: '2026-09-07', salesEnd: '2026-09-08', ticketEligibility: { enabled: false } };
+    for (const status of ['open', 'paused']) {
+        f.seed('systemSettings/global', { currentEventId: 'APCS2026', ticketSales: { eventId: 'APCS2026', status, revision: 1 } });
+        assert.equal((await f.book({ eventId: 'APCS2026', salesRevision: 1 })).error.code, 'TICKET_SALES_CLOSED');
     }
 });

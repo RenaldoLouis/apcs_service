@@ -25,6 +25,7 @@ const isSingleRecipientEmail = value => {
 /** GET /api/v1/apcs/public-ticket/event-data */
 async function getPublicTicketEventData(req, res, next) {
     try {
+        res.set('Cache-Control', 'no-store');
         const data = await PublicTicketService.getPublicTicketEventData();
         res.status(200).json(data);
     } catch (err) {
@@ -259,6 +260,7 @@ async function handlePublicTicketWebhook(req, res, next) {
 /** GET /api/v1/apcs/public-ticket/seats */
 async function getPublicTicketSeats(req, res, next) {
     try {
+        res.set('Cache-Control', 'no-store');
         const seats = await PublicTicketService.getPublicTicketSeats(req.query);
         res.status(200).json(seats);
     } catch (err) {
@@ -269,6 +271,7 @@ async function getPublicTicketSeats(req, res, next) {
 /** GET /api/v1/apcs/public-ticket/eligible-winners */
 async function getEligibleWinners(req, res, next) {
     try {
+        res.set('Cache-Control', 'no-store');
         const data = await PublicTicketService.getEligibleWinners(req.query);
         res.status(200).json(data);
     } catch (err) {

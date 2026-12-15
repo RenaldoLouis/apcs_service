@@ -4,6 +4,8 @@ const jwt = require('jsonwebtoken');
 const PaperRepository = require('./PaperRepository');
 const { failPublicTicketBooking, expirePublicTicketBooking } = require('./PublicTicketFailureRepository');
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
+const { salesSelection, saleAvailability, ticketEligibility, allowedTiersToday,
+    requireSaleBinding, assertAvailable } = require('../services/TicketSales');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const LOCK_DURATION_MS = 30 * 60 * 1000; // 30 minutes in milliseconds
@@ -94,52 +96,15 @@ const getReservedCapacityByTier = bookings => bookings.filter(booking => !bookin
         return counts;
     }, {});
 
-const getCurrentEventId = async () => {
-    const docRef = db.collection('systemSettings').doc('global');
-    const docSnap = await docRef.get();
-    if (!docSnap.exists || !docSnap.data().currentEventId) {
-        throw new Error('Active event is not configured. Public ticket checkout is unavailable.');
-    }
-    return docSnap.data().currentEventId;
-};
-
-/**
- * Returns today's allowed award tiers from the date-based eligibility schedule.
- * If eligibility is disabled or no schedule entry matches today, returns null (all tiers allowed).
- */
-const getTodayAllowedTiers = async () => {
-    try {
-        const docRef = db.collection('systemSettings').doc('global');
-        const docSnap = await docRef.get();
-        if (!docSnap.exists) return null;
-
-        const data = docSnap.data();
-        const eligibility = data.ticketEligibility;
-        if (!eligibility || !eligibility.enabled) return null;
-
-        const schedule = eligibility.schedule || [];
-        if (schedule.length === 0) return [];
-
-        // Get today's date in Asia/Jakarta timezone (YYYY-MM-DD)
-        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
-
-        const todayEntries = schedule.filter(entry => entry.date === today);
-        if (todayEntries.length === 0) {
-            return []; // No entry for today = none allowed if enabled
-        }
-
-        const allTiers = todayEntries.reduce((acc, entry) => {
-            if (entry.allowedTiers) {
-                acc.push(...entry.allowedTiers);
-            }
-            return acc;
-        }, []);
-
-        return [...new Set(allTiers)];
-    } catch (err) {
-        logger.error(`Error fetching ticket eligibility: ${err.message}`);
-        throw new Error('Ticket sale eligibility settings could not be verified.');
-    }
+const globalSettingsRef = () => db.collection('systemSettings').doc('global');
+const getSalesContext = async (request = {}, checkout = false) => {
+    const settings = (await globalSettingsRef().get()).data() || {};
+    const sale = salesSelection(settings);
+    if (!sale.eventId) throw new Error('Active event is not configured. Public ticket checkout is unavailable.');
+    requireSaleBinding(sale, request.eventId, request.salesRevision, checkout);
+    const event = await db.collection('events').doc(sale.eventId).get();
+    if (!event.exists) throw new Error(`Event data for ${sale.eventId} not found in events collection.`);
+    return { settings, sale, event };
 };
 
 /**
@@ -148,23 +113,19 @@ const getTodayAllowedTiers = async () => {
  */
 const getPublicTicketEventData = async (_body, callback) => {
     try {
-        const eventId = await getCurrentEventId();
-        const docRef = db.collection('events').doc(eventId);
-        const docSnap = await docRef.get();
-
-        if (!docSnap.exists) {
-            throw new Error(`Event data for ${eventId} not found in events collection.`);
-        }
-
+        const { settings, sale, event: docSnap } = await getSalesContext();
         const event = docSnap.data();
-        if (competitionSalesOpen(event)) return callback(null, { id: docSnap.id, ...event });
+        const publicEvent = { ...event, id: docSnap.id, salesRevision: sale.revision,
+            saleAvailability: saleAvailability(sale, event),
+            ticketEligibility: ticketEligibility(settings, event) };
+        if (competitionSalesOpen(event)) return callback(null, publicEvent);
         const venues = (event.venues || []).map(venue => ({
             ...venue,
             sessions: Object.fromEntries(Object.entries(venue.sessions || {}).map(([date, times]) => [
                 date, times.filter(time => getAuthoritativeSessionType(event, venue.id, date, time).type !== 'competition'),
             ])),
         }));
-        callback(null, { id: docSnap.id, ...event, venues });
+        callback(null, { ...publicEvent, venues });
     } catch (error) {
         logger.error(`getPublicTicketEventData failed: ${error.message}`);
         callback(error);
@@ -182,9 +143,10 @@ const getPublicTicketSeats = async (query, callback) => {
             return callback(new Error('venueId and sessionId are required.'));
         }
 
-        const eventId = await getCurrentEventId();
-        const eventSnap = await db.collection('events').doc(eventId).get();
-        if (eventSnap.exists && !competitionSalesOpen(eventSnap.data())) {
+        const { sale, event: eventSnap } = await getSalesContext(query);
+        const eventId = sale.eventId;
+        assertAvailable(sale, eventSnap.data());
+        if (!competitionSalesOpen(eventSnap.data())) {
             const separator = sessionId.indexOf('_');
             const date = sessionId.slice(0, separator);
             const time = sessionId.slice(separator + 1);
@@ -266,14 +228,12 @@ const createPublicTicketBooking = async (body, callback) => {
         if (bookingType === 'winner' && !registrantId) throw new Error('Select a winner.');
         if (bookingType === 'public_orchestra' && registrantId) throw new Error('Direct orchestra booking cannot select a performance.');
         // --- 2. Fetch authoritative pricing from Firestore ---
-        const eventId = await getCurrentEventId();
+        const { settings, sale, event: eventSnap } = await getSalesContext(body, true);
+        const eventId = sale.eventId;
         const eventRef = db.collection('events').doc(eventId);
-        const eventSnap = await eventRef.get();
-        if (!eventSnap.exists) {
-            throw new Error(`Event ${eventId} not found.`);
-        }
         const eventData = eventSnap.data();
-        const allowedTiers = await getTodayAllowedTiers();
+        assertAvailable(sale, eventData);
+        const allowedTiers = allowedTiersToday(ticketEligibility(settings, eventData));
 
         if (bookingType !== 'winner' && allowedTiers && !allowedTiers.includes('Public')) {
             throw new Error('Public ticket sales are closed today.');
@@ -476,7 +436,19 @@ const createPublicTicketBooking = async (body, callback) => {
                 }
                 throw new Error('Checkout idempotency record is incomplete and requires reconciliation.');
             }
-            const currentEventDoc = await transaction.get(eventRef);
+            const [currentEventDoc, settingsDoc] = await Promise.all([
+                transaction.get(eventRef), transaction.get(globalSettingsRef()),
+            ]);
+            const currentSettings = settingsDoc.data() || {};
+            const currentSale = salesSelection(currentSettings);
+            requireSaleBinding(currentSale, eventId, sale.revision);
+            if (!currentEventDoc.exists) throw new Error('Event no longer exists.');
+            const currentEventData = currentEventDoc.data();
+            assertAvailable(currentSale, currentEventData);
+            const currentAllowedTiers = allowedTiersToday(ticketEligibility(currentSettings, currentEventData));
+            if (bookingType !== 'winner' && currentAllowedTiers && !currentAllowedTiers.includes('Public')) {
+                throw new Error('Public ticket sales are closed today.');
+            }
             const currentRegistrantDoc = registrantRef ? await transaction.get(registrantRef) : null;
             const currentAssignmentDoc = assignmentRef ? await transaction.get(assignmentRef) : null;
             const capacitySnap = capacityRef ? await transaction.get(capacityRef) : null;
@@ -517,7 +489,6 @@ const createPublicTicketBooking = async (body, callback) => {
 
             // --- VALIDATION & WRITE PREP PHASE ---
             
-            if (!currentEventDoc.exists) throw new Error('Event no longer exists.');
             if (registrantId) {
                 const currentRegistration = currentRegistrantDoc?.exists ? currentRegistrantDoc.data() : null;
                 const currentAward = ticketingAward(currentRegistration);
@@ -529,12 +500,11 @@ const createPublicTicketBooking = async (body, callback) => {
                         .some(entry => entry.registrantId === registrantId);
                 if (!registrationMatchesAssignment(currentRegistration, eventId, currentEntry) || !stillAssigned
                     || !currentAward || ['Fail', 'N/A'].includes(currentAward)
-                    || (bookingType === 'winner' && allowedTiers && !allowedTiers.includes(currentAward))
+                    || (bookingType === 'winner' && currentAllowedTiers && !currentAllowedTiers.includes(currentAward))
                     || (bookingType === 'winner' && Math.max(1, (currentRegistration.performers || []).length) !== performerCount)) {
                     throw new Error('Performance assignment or eligibility changed. Please refresh checkout.');
                 }
             }
-            const currentEventData = currentEventDoc.data();
             const currentSessionType = getAuthoritativeSessionType(currentEventData, venue, date, session);
             if (currentSessionType.type === 'competition' && !competitionSalesOpen(currentEventData)) {
                 throw new Error('Competition ticket sales are not ready.');
@@ -950,9 +920,10 @@ const markManualBookingPaid = async (bookingId, actor) => {
  */
 const getEligibleWinners = async (query, callback) => {
     try {
-        const eventId = await getCurrentEventId();
-        const allowedTiers = await getTodayAllowedTiers();
-        const eventSnap = await db.collection('events').doc(eventId).get();
+        const { settings, sale, event: eventSnap } = await getSalesContext(query);
+        const eventId = sale.eventId;
+        assertAvailable(sale, eventSnap.data());
+        const allowedTiers = allowedTiersToday(ticketEligibility(settings, eventSnap.data()));
         if (eventSnap.exists && !competitionSalesOpen(eventSnap.data())) {
             return callback(null, { winners: [], allowedTiers: allowedTiers || [], eligibilityEnabled: !!allowedTiers });
         }
