@@ -27,6 +27,12 @@ for (const operation of ['preview', 'test', 'send', 'status', 'resend', 'sendToA
 const RegistrantAttendanceController = require('../controllers/RegistrantAttendanceController');
 router.post('/registrant-attendance/preview', requireTicketingAdmin, RegistrantAttendanceController.preview);
 router.post('/registrant-attendance/apply', requireTicketingAdmin, RegistrantAttendanceController.apply);
+const TicketEventDraftController = require('../controllers/TicketEventDraftController');
+router.get('/ticket-event-drafts', requireTicketingAdmin, TicketEventDraftController.list);
+router.get('/ticket-event-drafts/:eventId', requireTicketingAdmin, TicketEventDraftController.get);
+router.post('/ticket-event-drafts', requireTicketingAdmin, TicketEventDraftController.create);
+router.put('/ticket-event-drafts/:eventId', requireTicketingAdmin, TicketEventDraftController.update);
+
 const VenueController = require('../controllers/VenueController');
 router.post('/venue-settings/:eventId/:venueId/metadata', requireTicketingAdmin, VenueController.updateMetadata);
 router.post('/venue-settings/:eventId/:venueId/layout', requireTicketingAdmin, VenueController.updateLayout);

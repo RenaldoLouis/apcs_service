@@ -1,0 +1,211 @@
+{
+  "info": {
+    "name": "APCS Ticket Event Drafts",
+    "description": "Use an isolated test environment and a new draft ID for each run. Set a whitelisted test Firebase token in the environment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080"
+    },
+    {
+      "key": "draftId",
+      "value": "APCS-DRAFT-TEST"
+    }
+  ],
+  "item": [
+    {
+      "name": "Reject anonymous draft list",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/apcs/ticket-event-drafts",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List event drafts",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/apcs/ticket-event-drafts",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create test general-admission draft",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/apcs/ticket-event-drafts",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"eventId\":\"{{draftId}}\",\"preset\":\"general_admission\",\"title\":\"Test Gala\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"revision\", pm.response.json().revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read test draft",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/apcs/ticket-event-drafts/{{draftId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Save test draft",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/v1/apcs/ticket-event-drafts/{{draftId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"revision\":{{revision}},\"settings\":{\"title\":\"Test Gala\",\"venues\":[{\"id\":\"main\",\"label\":\"Main Hall\"}],\"salesStart\":\"2027-01-01\",\"salesEnd\":\"2027-01-02\",\"admissionCap\":200,\"admissionPrice\":100000}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject a stale save",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/v1/apcs/ticket-event-drafts/{{draftId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{firebaseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"revision\":{{revision}},\"settings\":{\"title\":\"Stale title\"}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
