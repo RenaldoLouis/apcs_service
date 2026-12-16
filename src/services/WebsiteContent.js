@@ -195,7 +195,7 @@ function checkedRecord(value, schema, prefix = '') {
     return result;
 }
 
-function createWebsiteContentService({ db, uploadImage }) {
+function createWebsiteContentService({ db, uploadImage, uploadSponsorImage }) {
     const ref = db.collection('websiteContent').doc('site');
     const publicView = ({ published } = {}) => ({ content: published || {} });
     const adminView = ({ draft, published, previous, revision } = {}) => ({
@@ -260,7 +260,8 @@ function createWebsiteContentService({ db, uploadImage }) {
                 return adminView(next);
             });
         },
-        async image({ type, data } = {}) {
+        async image({ type, data, purpose = 'website' } = {}) {
+            if (purpose !== 'website' && purpose !== 'sponsor') throw invalid('image purpose');
             const types = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
             if (!own(types, type) || typeof data !== 'string' || data.length > 934000 ||
                 !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw invalid('image');
@@ -269,7 +270,8 @@ function createWebsiteContentService({ db, uploadImage }) {
                 : buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'png'
                     : buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP' ? 'webp' : '';
             if (buffer.length > 700000 || types[type] !== detected) throw invalid('image type or size');
-            return { url: await uploadImage({ buffer, type, extension: detected }) };
+            const upload = purpose === 'sponsor' ? uploadSponsorImage : uploadImage;
+            return { url: await upload({ buffer, type, extension: detected }) };
         },
     };
 }

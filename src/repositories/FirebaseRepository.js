@@ -1,6 +1,7 @@
 const pool = require('../configs/DbConfig');
 const { logger } = require('../utils/Logger');
-const { S3Client, ListObjectsV2Command } = require("@aws-sdk/client-s3");
+const { randomUUID } = require('node:crypto');
+const { S3Client, ListObjectsV2Command, PutObjectCommand, paginateListObjectsV2 } = require("@aws-sdk/client-s3");
 
 const s3 = new S3Client({
     region: process.env.AWS_REGION,
@@ -31,20 +32,36 @@ const getGaleries = async (params, callback) => {
     return callback(null, files);
 };
 
+const sponsorWriter = new S3Client({
+    region: process.env.AWS_REGION,
+    credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID_admin,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY_admin,
+    },
+});
+const SPONSOR_BUCKET = 'sponsorlogo';
+const SPONSOR_UPLOAD_PREFIX = 'website-content/';
+const sponsorUrl = key => `https://${SPONSOR_BUCKET}.s3.${process.env.AWS_REGION}.amazonaws.com/${key.split('/').map(encodeURIComponent).join('/')}`;
+
+async function uploadSponsorImage({ buffer, type, extension }) {
+    const key = `${SPONSOR_UPLOAD_PREFIX}${randomUUID()}.${extension}`;
+    await sponsorWriter.send(new PutObjectCommand({ Bucket: SPONSOR_BUCKET, Key: key, Body: buffer, ContentType: type }));
+    return sponsorUrl(key);
+}
+
 const getSponsors = async (params, callback) => {
-    //AWS
-    const bucketName = "sponsorlogo";
-
-    const command = new ListObjectsV2Command({
-        Bucket: bucketName,
-    });
-
-    const response = await s3.send(command);
-
-    // Extract folder names from CommonPrefixes
-    const files = response.Contents?.map(file => `https://${bucketName}.s3.${process.env.AWS_REGION}.amazonaws.com/${file.Key}`) || [];
+    const files = [];
+    try {
+        const pages = paginateListObjectsV2({ client: s3 }, { Bucket: SPONSOR_BUCKET });
+        for await (const page of pages) {
+            for (const { Key: key } of page.Contents || []) {
+                if (key && !key.startsWith(SPONSOR_UPLOAD_PREFIX)) files.push(sponsorUrl(key));
+            }
+        }
+    } catch (error) {
+        return callback(error);
+    }
     files.shift();
-
     return callback(null, files);
 };
 
@@ -96,5 +113,6 @@ const getVideos = async (params, callback) => {
 module.exports = {
     getGaleries,
     getVideos,
-    getSponsors
+    getSponsors,
+    uploadSponsorImage
 }
