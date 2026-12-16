@@ -117,7 +117,7 @@ function validate(value, type, key) {
     }
     if (type === 'localized') return checkedRecord(value, { en: 'text', id: 'text' }, key);
     if (type === 'image') {
-        const image = checkedRecord(value, { url: 'url', alt: 'localized', asset: 'asset' }, key);
+        const image = checkedRecord(value, { url: 'imageUrl', alt: 'localized', asset: 'asset' }, key);
         if ((!image.url && !image.alt && !image.asset) || (image.url && image.asset) ||
             (image.asset && !/^(featuredEvents|juries|aboutGuests|aboutEnsembles|aboutJurists|galleryAlbums|achieverSapphire|achieverDiamond)\.\d+\.image$/.test(key))) throw invalid(key);
         return image;
@@ -172,13 +172,20 @@ function validate(value, type, key) {
     if (type === 'asset' && !/^(eventBanner[1234678]|juryPortrait[1-5]|aboutGuest(?:[1-9]|1[0-9])|aboutEnsemble[1-4]|aboutJurist(?:[0-9]|[12][0-9]|3[01])|sapphirePortrait(?:[1-9]|[12][0-9]|3[0-7]))$/.test(result)) throw invalid(key);
     if (type === 'navKey' && !navKeys.includes(result)) throw invalid(key);
     if (type === 'email' && !/^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(result)) throw invalid(key);
-    if (type === 'url' || type === 'link') {
+    if (type === 'url' || type === 'link' || type === 'imageUrl') {
         if (/[\\\s]/.test(result)) throw invalid(key);
         if (type === 'link' && /^\/(?![\/\\])[^\\\s]*$/.test(result)) return result;
         let url;
         try { url = new URL(result); }
         catch { throw invalid(key); }
-        if (url.protocol !== 'https:' || url.username || url.password || !result.startsWith('https://')) throw invalid(key);
+        if (url.username || url.password) throw invalid(key);
+        if (type === 'imageUrl' && process.env.APCS_FIRESTORE_MODE === 'emulator' &&
+            url.hostname === '127.0.0.1' && url.host === process.env.FIREBASE_STORAGE_EMULATOR_HOST &&
+            url.protocol === 'http:' && result.startsWith('http://') &&
+            /^\/v0\/b\/apcs-profile\.appspot\.com\/o\/website-content%2F[\da-f-]+\.(jpg|png|webp)$/.test(url.pathname)) {
+            return url.href;
+        }
+        if (url.protocol !== 'https:' || !result.startsWith('https://')) throw invalid(key);
         return url.href;
     }
     return result;
