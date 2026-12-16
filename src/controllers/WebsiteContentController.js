@@ -1,24 +1,12 @@
-const { randomUUID } = require('node:crypto');
-const { getDownloadURL } = require('firebase-admin/storage');
-const { admin, db } = require('../configs/firebase-init');
-const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
+const { db } = require('../configs/firebase-init');
 const { uploadSponsorImage } = require('../repositories/FirebaseRepository');
 const { createWebsiteContentService } = require('../services/WebsiteContent');
+const { uploadWebsiteImage } = require('../services/PublicMediaStorage');
 
 const service = createWebsiteContentService({
     db,
     uploadSponsorImage,
-    async uploadImage({ buffer, type, extension }) {
-        if (process.env.APCS_FIRESTORE_MODE === 'emulator' && !process.env.FIREBASE_STORAGE_EMULATOR_HOST) {
-            throw new AppError('Start the Storage emulator before uploading an image.', 503);
-        }
-        const file = admin.storage().bucket('apcs-profile.appspot.com').file(`website-content/${randomUUID()}.${extension}`);
-        await file.save(buffer, {
-            resumable: false,
-            metadata: { contentType: type, metadata: { firebaseStorageDownloadTokens: randomUUID() } },
-        });
-        return getDownloadURL(file);
-    },
+    uploadImage: uploadWebsiteImage,
 });
 
 const handle = (operation, purpose) => async (req, res, next) => {

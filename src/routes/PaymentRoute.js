@@ -34,6 +34,8 @@ router.post('/ticket-event-drafts', requireTicketingAdmin, TicketEventDraftContr
 router.put('/ticket-event-drafts/:eventId', requireTicketingAdmin, TicketEventDraftController.update);
 
 const VenueController = require('../controllers/VenueController');
+router.post('/venue-settings/image', requireTicketingAdmin,
+    express.raw({ type: 'image/*', limit: VenueController.MAX_SEAT_MAP_BYTES }), VenueController.uploadImage);
 router.post('/venue-settings/:eventId/:venueId/metadata', requireTicketingAdmin, VenueController.updateMetadata);
 router.post('/venue-settings/:eventId/:venueId/layout', requireTicketingAdmin, VenueController.updateLayout);
 router.get('/venue-settings/:eventId/:venueId/seat-map', requireTicketingAdmin, VenueController.getSeatMap);

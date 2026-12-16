@@ -1,5 +1,14 @@
 const repository = require('../repositories/VenueRepository');
 const VenueSeatMapService = require('../services/VenueSeatMapService');
+async function uploadImage(req, res, next) {
+    try {
+        const type = req.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+        const result = await VenueSeatMapService.uploadVenueImage(req.body, type);
+        res.status(201).json(result);
+    } catch (error) {
+        next(error);
+    }
+}
 async function updateMetadata(req, res, next) {
     try {
         const result = await repository.updateMetadata(req.params.eventId, req.params.venueId, req.body);
@@ -25,4 +34,4 @@ async function getSeatMap(req, res, next) {
         next(error);
     }
 }
-module.exports = { updateMetadata, updateLayout, getSeatMap };
+module.exports = { updateMetadata, updateLayout, getSeatMap, uploadImage, MAX_SEAT_MAP_BYTES: VenueSeatMapService.MAX_SEAT_MAP_BYTES };

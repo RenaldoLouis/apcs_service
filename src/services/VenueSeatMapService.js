@@ -1,16 +1,34 @@
 const axios = require('axios');
 const { db } = require('../configs/firebase-init');
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
+const PublicMediaStorage = require('./PublicMediaStorage');
 
 const SEAT_MAP_HOST = 'firebasestorage.googleapis.com';
 const MAX_SEAT_MAP_BYTES = 2 * 1024 * 1024;
 const SEAT_MAP_TIMEOUT_MS = 15000;
 const DOWNLOAD_FAILED_MESSAGE = 'The venue seat map could not be downloaded. Try again, or upload it again in Venue Settings.';
 const NOT_SVG_MESSAGE = 'The venue image is not an SVG seat map. Upload an SVG in Venue Settings.';
+const VENUE_IMAGE_FORMATS = {
+    'image/svg+xml': ['svg', buffer => /^(?:\s*(?:<\?xml[^?]*\?>|<!--[\s\S]*?-->|<!DOCTYPE svg[^\[>]*>))*\s*<svg[\s>]/.test(buffer.toString('utf8').trimStart())],
+    'image/jpeg': ['jpg', buffer => buffer.subarray(0, 3).toString('hex') === 'ffd8ff'],
+    'image/png': ['png', buffer => buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'],
+    'image/webp': ['webp', buffer => buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'],
+    'image/gif': ['gif', buffer => /^GIF8[79]a$/.test(buffer.toString('ascii', 0, 6))],
+};
 
 const validKey = value => typeof value === 'string' && value.length > 0 && value.length < 200 && !value.includes('/');
 
-// Only the venue's own Firebase Storage download URL is fetched; the client never supplies a URL.
+async function uploadVenueImage(buffer, type) {
+    if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > MAX_SEAT_MAP_BYTES ||
+        !Object.hasOwn(VENUE_IMAGE_FORMATS, type)) {
+        throw new AppError('Choose an SVG, JPEG, PNG, WebP or GIF image up to 2 MB.', 400);
+    }
+    const [extension, matches] = VENUE_IMAGE_FORMATS[type];
+    if (!matches(buffer)) throw new AppError('The file does not match the selected image format.', 400);
+    return { url: await PublicMediaStorage.uploadVenueImage({ buffer, type, extension }) };
+}
+
+// Existing venue records can still point to Firebase Storage.
 const isFirebaseStorageUrl = value => {
     try {
         const url = new URL(value);
@@ -33,8 +51,7 @@ const downloadSeatMap = async url => {
 /**
  * Returns the SVG text of a venue's uploaded seat map.
  *
- * Firebase Storage sends no CORS headers, so the admin page cannot read the SVG
- * it displays through <img>. This proxy lets Seat Occupancy recolor it per session.
+ * The admin page reads SVG through this proxy without relying on bucket CORS.
  *
  * @param {{ eventId: string, venueId: string }} params
  * @param {{ fetchFile?: (url: string) => Promise<{ contentType: string, body: Buffer|ArrayBuffer }> }} [deps]
@@ -47,7 +64,7 @@ async function getVenueSeatMap({ eventId, venueId }, { fetchFile = downloadSeatM
     if (!snapshot.exists) throw new AppError('Event not found.', 404);
     const venue = (snapshot.data().venues || []).find(item => item.id === venueId);
     if (!venue) throw new AppError('Venue not found. Refresh Seat Occupancy.', 404);
-    if (!isFirebaseStorageUrl(venue.imageUrl)) {
+    if (!PublicMediaStorage.isVenueImageUrl(venue.imageUrl) && !isFirebaseStorageUrl(venue.imageUrl)) {
         throw new AppError('This venue has no uploaded seat map. Upload an SVG in Venue Settings.', 409);
     }
 
@@ -64,4 +81,4 @@ async function getVenueSeatMap({ eventId, venueId }, { fetchFile = downloadSeatM
     return { venueId, venueLabel: venue.label || venueId, svg };
 }
 
-module.exports = { getVenueSeatMap, isFirebaseStorageUrl };
+module.exports = { getVenueSeatMap, isFirebaseStorageUrl, uploadVenueImage, MAX_SEAT_MAP_BYTES };
