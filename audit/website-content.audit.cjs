@@ -126,7 +126,7 @@ test('publishes About and Contact overrides without changing Home content or the
             title: { en: 'Christine Utomo', id: 'Christine Utomo' },
             role: { en: 'Jurist' },
             body: { id: 'Kutipan' },
-            countries: ['IDN', 'CHI'],
+            countries: ['IDN', 'New Zealand'],
             image: { asset: 'aboutJurist1' },
         }],
         aboutEnsembles: [],
@@ -134,7 +134,9 @@ test('publishes About and Contact overrides without changing Home content or the
         contactWhatsapp: 'https://example.org/whatsapp',
     };
     await service.update({ action: 'publish', revision: 0, content: current });
-    await service.update({ action: 'save', revision: 1, content: next });
+    const draft = { ...next, aboutJurists: [{ ...next.aboutJurists[0], countries: ['IDN', '  New Zealand  '] }] };
+    await service.update({ action: 'save', revision: 1, content: draft });
+    assert.deepEqual((await service.adminContent()).draft, next);
     assert.deepEqual(await service.publicContent(), { content: current });
     await service.update({ action: 'publish', revision: 2, content: next });
     assert.deepEqual(await service.publicContent(), { content: next });
@@ -144,8 +146,9 @@ test('rejects invalid About profiles and Contact destinations', async () => {
     const { service } = setup();
     for (const content of [
         { aboutGuests: [{ image: { asset: 'aboutGuest5' } }] },
-        { aboutJurists: [{ title: { en: 'Name' }, countries: ['UNKNOWN'] }] },
-        { aboutGuests: [{ title: { en: 'Name' }, countries: ['IDN', 'IDN'] }] },
+        { aboutJurists: [{ title: { en: 'Name' }, countries: ['  '] }] },
+        { aboutGuests: [{ title: { en: 'Name' }, countries: ['IDN', ' IDN '] }] },
+        { aboutEnsembles: [{ countries: [42] }] },
         { aboutJurists: [{ title: { en: 'Name' }, image: { asset: 'aboutJurist99' } }] },
         { contactWhatsapp: 'javascript:alert(1)' },
     ]) {

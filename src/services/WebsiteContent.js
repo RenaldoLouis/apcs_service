@@ -123,11 +123,10 @@ function validate(value, type, key) {
         return image;
     }
     if (type === 'countries') {
-        const supported = new Set(['IDN', 'DNMRK', 'Italy', 'KR', 'RSA', 'CHI', 'TW', 'AMR', 'JP', 'Finland',
-            'Hungary', 'Hongkong', 'Singapore', 'Turkey', 'Estonia', 'Malaysia', 'Germany', 'Venezuela']);
-        if (!Array.isArray(value) || value.length > 8 || new Set(value).size !== value.length ||
-            value.some(code => !supported.has(code))) throw invalid(key);
-        return value;
+        if (!Array.isArray(value) || value.length > 8) throw invalid(key);
+        const countries = value.map((country, index) => validate(country, 'shortText', `${key}.${index}`));
+        if (countries.some(country => !country) || new Set(countries).size !== countries.length) throw invalid(key);
+        return countries;
     }
     if (type === 'events') {
         if (!Array.isArray(value) || value.length > 35) throw invalid(key);
