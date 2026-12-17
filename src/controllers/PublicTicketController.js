@@ -51,6 +51,7 @@ async function getBookingStatus(req, res, next) {
         // Return only safe polling data
         return res.status(200).json({
             paymentStatus: data.paymentStatus,
+            ...(data.bookingType === 'documentation_only' ? { documentationOnly: true } : {}),
             paymentMode: data.paymentMode || 'paper_id',
             paymentUrl: data.paymentUrl,
             lockExpiresAt: data.lockExpiresAt ? data.lockExpiresAt.toDate().toISOString() : null

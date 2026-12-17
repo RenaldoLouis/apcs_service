@@ -1307,3 +1307,55 @@ test('GALA: confirmed release restores admission even after switching back to th
     assert.equal(capacity().reservedByTier.admission, 1);
     assert.ok(![...f.records.keys()].some(key => key.startsWith('seatsGALA/')));
 });
+
+const documentationCart = { bookingType: 'documentation_only', registrantId: 'winner', tickets: [],
+    addOnIds: ['documentation'], documentationPrice: 80000, idempotencyKey: 'docs' };
+function documentationFixture() {
+    const f = fixture();
+    f.records.get('events/APCS2026').addOns.push({ id: 'documentation', name: 'Documentation', price: 80000 });
+    return f;
+}
+
+test('documentation checkout verifies the performer and pays once without admission or capacity', async () => {
+    const f = documentationFixture();
+    const { error, result } = await f.book(documentationCart);
+    assert.ifError(error);
+    assert.equal((await f.book(documentationCart)).result.bookingId, result.bookingId);
+    assert.equal(f.invoices.length, 1);
+    await f.repo.handlePublicTicketWebhookPaid(result.bookingId, paidInvoice(result.bookingId, 80000));
+    const booking = f.records.get('publicBookings/' + result.bookingId);
+    assert.equal(booking.paymentStatus, 'PAID');
+    assert.equal(booking.registrantName, 'Audit Winner');
+    assert.equal(booking.documentationAmount, 80000);
+    assert.equal(booking.capacityReservation, null);
+    assert.equal(booking.tickets.length, 0);
+    assert.equal(booking.orchestraAttendanceTickets, 0);
+    assert.equal(booking.performerCount, 0);
+    assert.equal(booking.seatingMode, 'none');
+});
+
+test('documentation rejects invalid carts and keeps standard checkout ticket minimum', async () => {
+    for (const invalid of [{ registrantId: '' }, { registrantId: 'other' }, { session: '19:00-20:00' },
+        { tickets: [{ id: 'presto', quantity: 1 }] }, { selectedSeatIds: ['seat-1'] },
+        { documentationPrice: 1 }, { addOnIds: ['seat_selection_performer'] },
+        { addOnIds: ['documentation', 'documentation'] }, { bookingType: 'winner' }]) {
+        const f = documentationFixture();
+        assert.ok((await f.book({ ...documentationCart, ...invalid })).error, JSON.stringify(invalid));
+        assert.equal(f.invoices.length, 0);
+    }
+});
+
+test('manual documentation order and bundled winner purchase preserve the documentation subtotal', async () => {
+    const f = documentationFixture();
+    const manual = await f.book({ ...documentationCart, manualPayment: true });
+    assert.ifError(manual.error);
+    assert.equal(manual.result.paymentMode, 'manual');
+    assert.equal(f.invoices.length, 0);
+    await f.repo.markManualBookingPaid(manual.result.bookingId, { uid: 'staff' });
+    assert.equal(f.records.get('publicBookings/' + manual.result.bookingId).paymentStatus, 'PAID');
+    const bundle = await f.book({ registrantId: 'winner', addOnIds: ['documentation'] });
+    assert.ifError(bundle.error);
+    const saved = f.records.get('publicBookings/' + bundle.result.bookingId);
+    assert.equal(saved.totalAmount, 230000);
+    assert.equal(saved.documentationAmount, 80000);
+});

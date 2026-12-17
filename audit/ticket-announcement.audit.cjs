@@ -18,6 +18,7 @@ function setup({ workerEnabled = true, deliver = mail => ({ accepted: [mail.to] 
         ['publicBookings/no-valid-email', { eventId, paymentStatus: 'PAID', userEmail: 'x@example.test, y@example.test' }],
         ['publicBookings/unpaid', { eventId, paymentStatus: 'pending', userEmail: 'unpaid@example.test' }],
         ['publicBookings/other-event', { eventId: 'APCS2025', paymentStatus: 'paid', userEmail: 'wrong@example.test' }],
+        ['publicBookings/doc', { eventId, bookingType: 'documentation_only', paymentStatus: 'PAID', userEmail: 'online-doc@example.test' }],
         ['documentationCustomers/paid', { eventId, paymentStatus: 'paid', userEmail: 'doc@example.test' }],
     ]));
     let timestamp = 10000;

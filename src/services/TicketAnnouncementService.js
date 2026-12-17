@@ -77,12 +77,13 @@ function createTicketAnnouncementService({ db, sendMail, workerEnabled, now = Da
     async function readAudience(eventId) {
         const event = await db.collection('events').doc(eventId).get();
         if (!event.exists) throw new AppError('The selected event could not be found.', 404);
-        // Reuse the event/paymentStatus index and limit document fields to the stored buyer address.
+        // Reuse the event/paymentStatus index and read only the address and product type.
         const bookings = await db.collection('publicBookings').where('eventId', '==', eventId)
-            .where('paymentStatus', 'in', ['paid', 'PAID']).select('userEmail').get();
+            .where('paymentStatus', 'in', ['paid', 'PAID']).select('userEmail', 'bookingType').get();
+        const ticketBookings = bookings.docs.filter(doc => doc.data().bookingType !== 'documentation_only');
         const unique = new Map();
         const skippedBookingIds = [];
-        for (const booking of bookings.docs) {
+        for (const booking of ticketBookings) {
             const { userEmail } = booking.data();
             const email = typeof userEmail === 'string' ? userEmail.trim() : '';
             if (!isSingleRecipientEmail(email)) {
@@ -94,7 +95,7 @@ function createTicketAnnouncementService({ db, sendMail, workerEnabled, now = Da
         }
         const recipients = [...unique.values()].sort();
         skippedBookingIds.sort();
-        return { recipients, skippedBookingIds, paidBookings: bookings.docs.length };
+        return { recipients, skippedBookingIds, paidBookings: ticketBookings.length };
     }
 
     async function status({ eventId }) {

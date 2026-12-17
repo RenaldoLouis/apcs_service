@@ -114,6 +114,7 @@ async function list({ eventId, search = '', cursor, unredeemedChannel, redeemedC
                 const doc = page.docs[index++];
                 after = doc.id; scanned += 1;
                 const booking = { ...doc.data(), id: doc.id };
+                if (booking.bookingType === 'documentation_only') continue;
                 if (purchasedDate && booking.date !== purchasedDate) continue;
                 const haystack = [booking.id, booking.buyerName, booking.userName, booking.userEmail, booking.userPhone,
                     booking.registrantName, booking.registrantId].join(' ').toLowerCase().replace(/\s+/g, ' ');

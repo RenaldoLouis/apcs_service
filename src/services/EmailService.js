@@ -2936,10 +2936,11 @@ async function sendManualTicketPaymentInstructions(booking) {
     }).format(Number(booking.totalAmount || 0));
     const { subject, html } = getTemplate('PAYMENT_INFO_OPTIONS', {
         ticketBooking: true,
+        documentationOnly: booking.bookingType === 'documentation_only',
         eventTitle: escapeTicketHtml(booking.eventTitle),
         name: escapeTicketHtml(booking.buyerName || booking.userName || ''),
         price: escapeTicketHtml(amount),
-        competitionCategory: escapeTicketHtml(`${ticketSummary} — ${display.venueName} | ${booking.date} ${display.session}`),
+        competitionCategory: escapeTicketHtml(`${booking.bookingType === 'documentation_only' ? booking.registrantName : ticketSummary} — ${display.venueName} | ${booking.date} ${display.session}`),
         paymentReferenceOverride: escapeTicketHtml(booking.id),
     });
     await transporter.sendMail({
@@ -2951,6 +2952,13 @@ async function sendManualTicketPaymentInstructions(booking) {
 }
 
 async function sendPublicSeatHoldEmail({ to, name, registrantName, venueName, date, session, paymentUrl, lockExpiresAt, eventId, venue, bookingType, eventTitle, isOrchestra, isMasterclass }) {
+    if (bookingType === 'documentation_only') {
+        return transporter.sendMail({
+            from: '"APCS Music" <hello@apcsmusic.com>', to,
+            subject: 'APCS documentation order — complete payment within 30 minutes',
+            text: `Documentation only for ${registrantName}. No admission or seats are included. Complete payment within 30 minutes of checkout using this link: ${paymentUrl}`,
+        });
+    }
     const display = await getTicketDisplayDetails({ eventId, venue, venueName, date, session, bookingType, isOrchestra, isMasterclass });
     const deadline = new Date(lockExpiresAt).toLocaleString('en-GB', {
         timeZone: 'Asia/Jakarta',
@@ -2985,6 +2993,14 @@ async function sendPublicSeatHoldEmail({ to, name, registrantName, venueName, da
 }
 
 async function sendPublicBookingConfirmationEmail(bookingData) {
+    if (bookingData.bookingType === 'documentation_only') {
+        const amount = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR' }).format(bookingData.totalAmount);
+        return transporter.sendMail({
+            from: '"APCS Music" <hello@apcsmusic.com>', to: bookingData.userEmail,
+            subject: 'Payment confirmed — APCS documentation only',
+            text: `We received ${amount} for documentation of ${bookingData.registrantName} (${bookingData.date}). Booking ID: ${bookingData.id}. This purchase includes no admission, seats or orchestra places.`,
+        });
+    }
     const { db } = require('../configs/firebase-init');
     const { venueName, session } = await getTicketDisplayDetails(bookingData);
     let assignment = null;

@@ -95,7 +95,7 @@ test('Public failed status stops polling and ignores older in-flight responses',
         id: 'booking', isPublicTicket: true, stopPolling: { current: false },
         location: { state: { isPublicTicket: true } },
         setStatus: status => statuses.push(status), setLoading() {}, setLockExpiresAt() {}, setTimeLeftStr() {},
-        setIsPublicTicketDetected() {}, setPaymentLink() {},
+        setIsPublicTicketDetected() {}, setDocumentationOnly() {}, setPaymentLink() {},
         useEffect: effect => { cleanup = effect(); },
         setInterval: callback => { tick = callback; return 1; }, clearInterval() {}, console: { error() {} },
         apis: { publicTicket: { getBookingStatus: () => {

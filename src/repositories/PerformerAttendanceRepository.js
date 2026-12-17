@@ -4,6 +4,7 @@ const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 const { isPaid, validateKey } = require('../services/TicketRedemptionModel');
 const { performerNames } = require('../services/RegistrantAttendanceImport');
 
+const hasPaidAdmission = booking => booking.bookingType !== 'documentation_only' && isPaid(booking);
 const documentId = () => admin.firestore.FieldPath.documentId();
 const attendanceFor = eventId => db.collection('ticketRedemptions')
     .doc(encodeURIComponent(JSON.stringify([eventId, 'performerAttendance']))).collection('performerAttendance');
@@ -65,7 +66,7 @@ async function candidatePage(eventId, terms, cursor) {
     const registrantIds = [...new Set(matchesInPage.map(person => person.registrantId))];
     const bookings = await db.collection('publicBookings').where('eventId', '==', eventId)
         .where('registrantId', 'in', registrantIds).select('registrantId', 'paymentStatus').get();
-    const paid = new Set(bookings.docs.map(doc => doc.data()).filter(isPaid).map(booking => booking.registrantId));
+    const paid = new Set(bookings.docs.map(doc => doc.data()).filter(hasPaidAdmission).map(booking => booking.registrantId));
     const people = matchesInPage.filter(person => !paid.has(person.registrantId));
     const attendance = attendanceFor(eventId);
     const marked = people.length ? await db.getAll(...people.map(person => attendance.doc(person.id))) : [];
@@ -104,7 +105,7 @@ async function markPresent({ eventId, registrantId, performerId }, actor) {
         const person = event.exists && registration.exists && registration.data().eventId === eventId
             ? roster(registration).find(item => item.id === performerId) : null;
         if (!person) throw new AppError('This performer is no longer available. Refresh the performer list.', 404);
-        if (bookings.docs.some(doc => isPaid(doc.data()))) {
+        if (bookings.docs.some(doc => hasPaidAdmission(doc.data()))) {
             throw new AppError('This performance now has a paid booking. Refresh the performer list.', 409);
         }
         transaction.set(entry, { eventId, registrantId, name: person.name, actorUid: actor.uid, actorEmail: actor.email,

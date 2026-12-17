@@ -30,10 +30,11 @@ const isMasterclassTicketId = ticketId => /master[ _-]?class/i.test(String(ticke
 const normalizedCheckoutFingerprint = ({
     eventId, registrantId, buyerName, userEmail, userPhone, venue, date, session,
     orchestraSessionId, tickets, selectedSeatIds, orchestraSelectedSeatIds, addOnIds,
-    bookingType, paymentMode, legacyRequest,
+    bookingType, paymentMode, legacyRequest, documentationPrice,
 }) => JSON.stringify({
     eventId,
     registrantId: registrantId || '',
+    ...(bookingType === 'documentation_only' ? { documentationPrice } : {}),
     ...(legacyRequest ? {} : { bookingType, paymentMode }),
     buyerName: String(buyerName || '').trim(),
     userEmail: String(userEmail || '').trim().toLowerCase(),
@@ -224,7 +225,13 @@ const createPublicTicketBooking = async (body, callback) => {
         let verifiedRegistrantName = '';
         let bookingType = requestedBookingType || (registrantId ? 'winner' : 'public_legacy');
         const paymentMode = manualPayment === true ? 'manual' : 'paper_id';
-        if (!['winner', 'public_competition', 'public_orchestra', 'public_legacy', 'general_admission'].includes(bookingType)
+        const documentationOnly = bookingType === 'documentation_only';
+        if (documentationOnly && (!registrantId || !Array.isArray(tickets) || tickets.length
+            || !Array.isArray(addOnIds) || addOnIds.length !== 1 || addOnIds[0] !== 'documentation'
+            || !Array.isArray(selectedSeatIds) || selectedSeatIds.length || body.performanceSeatLabels?.length)) {
+            throw new AppError('Select one performance and documentation only, without tickets or seats.', 400);
+        }
+        if (!['winner', 'documentation_only', 'public_competition', 'public_orchestra', 'public_legacy', 'general_admission'].includes(bookingType)
             || requestedBookingType === 'public_legacy') {
             throw new Error('Invalid booking type.');
         }
@@ -295,6 +302,11 @@ const createPublicTicketBooking = async (body, callback) => {
         const addOnPriceMap = {};
         (eventData.addOns || []).forEach(a => { addOnPriceMap[a.id] = { price: a.price, name: a.name }; });
 
+        const documentationPrice = addOnPriceMap.documentation?.price;
+        if (documentationOnly && (!Number.isSafeInteger(documentationPrice) || documentationPrice <= 0
+            || body.documentationPrice !== documentationPrice)) {
+            throw new AppError('Documentation pricing changed. Refresh checkout.', 409);
+        }
         const venueMap = {};
         (eventData.venues || []).forEach(v => { venueMap[v.id] = v.label || v.id; });
         const authoritativeSession = getAuthoritativeSessionType(eventData, venue, date, session);
@@ -351,7 +363,7 @@ const createPublicTicketBooking = async (body, callback) => {
             acc[tierId] = (acc[tierId] || 0) + ticket.quantity;
             return acc;
         }, {});
-        if (!ticketsQty) throw new Error('At least one ticket is required.');
+        if (!ticketsQty && !documentationOnly) throw new Error('At least one ticket is required.');
         if (!generalAdmission && bookingType !== 'winner' && Object.keys(ticketQuantities).some(id => !['presto', 'allegro'].includes(id))) {
             throw new Error('Public tickets must be Presto or Allegro.');
         }
@@ -411,13 +423,13 @@ const createPublicTicketBooking = async (body, callback) => {
         const idempotencyRef = normalizedIdempotencyKey
             ? db.collection('ticketCheckoutKeys').doc(safeDocumentId(`${eventId}|${normalizedIdempotencyKey}`))
             : null;
-        const capacityRef = !isAuthoritativeMasterclass
+        const capacityRef = !documentationOnly && !isAuthoritativeMasterclass
             ? db.collection(CAPACITY_COLLECTION).doc(capacityDocumentId(eventId, venue, date, session))
             : null;
         const checkoutFingerprint = normalizedCheckoutFingerprint({
             eventId, registrantId, buyerName, userEmail, userPhone, venue, date, session,
             orchestraSessionId, tickets: ticketQuantities, selectedSeatIds,
-            orchestraSelectedSeatIds, addOnIds, bookingType, paymentMode,
+            orchestraSelectedSeatIds, addOnIds, bookingType, paymentMode, documentationPrice,
             legacyRequest: !requestedBookingType && manualPayment !== true,
         });
 
@@ -520,6 +532,10 @@ const createPublicTicketBooking = async (body, callback) => {
                     || (bookingType === 'winner' && Math.max(1, (currentRegistration.performers || []).length) !== performerCount)) {
                     throw new Error('Performance assignment or eligibility changed. Please refresh checkout.');
                 }
+            }
+            if (addOnIds?.includes('documentation')
+                && currentEventData.addOns?.find(item => item.id === 'documentation')?.price !== documentationPrice) {
+                throw new AppError('Documentation pricing changed. Refresh checkout.', 409);
             }
             const currentSessionType = getAuthoritativeSessionType(currentEventData, venue, date, session);
             if (currentSessionType.type === 'competition' && !competitionSalesOpen(currentEventData)) {
@@ -625,7 +641,7 @@ const createPublicTicketBooking = async (body, callback) => {
                 orchestraAttendanceTickets: ['public_orchestra', 'public_competition_legacy', 'general_admission'].includes(bookingType) ? 0 : ticketsQty,
                 bookingType,
                 paymentMode,
-                seatingMode: generalAdmission ? 'general_admission' : isAuthoritativeOrchestra ? 'free' : 'numbered',
+                seatingMode: documentationOnly ? 'none' : generalAdmission ? 'general_admission' : isAuthoritativeOrchestra ? 'free' : 'numbered',
                 registrantId: registrantId || '',
                 registrantName: verifiedRegistrantName,
                 buyerName,
@@ -645,6 +661,9 @@ const createPublicTicketBooking = async (body, callback) => {
                 performanceSeatLabels: allSeatDocs.map(doc => doc.data().seatLabel || `${doc.data().row}${doc.data().number}`),
                 orchestraSeatLabels: orchestraSeatLabels || [],
                 addOnIds: addOnIds || [],
+                ...(addOnIds?.includes('documentation') ? {
+                    documentationAmount: documentationPrice * addOnIds.filter(id => id === 'documentation').length,
+                } : {}),
                 freeMasterclassCount: 0,
                 totalAmount,
                 paymentCurrency: 'IDR',
@@ -689,7 +708,9 @@ const createPublicTicketBooking = async (body, callback) => {
                         phone: userPhone.replace('+', ''),
                     },
                     items: lineItems,
-                    notes: `Buyer: ${buyerName}${verifiedRegistrantName ? ` | Performance: ${verifiedRegistrantName}` : ''}\n\nPlease complete payment before ${deadlineStr}. After this local deadline, APCS will request invoice cancellation; seats remain held until Paper.id confirms payment or cancellation.`,
+                    notes: documentationOnly
+                        ? `Documentation only for ${verifiedRegistrantName}. No admission included. Please pay before ${deadlineStr}.`
+                        : `Buyer: ${buyerName}${verifiedRegistrantName ? ` | Performance: ${verifiedRegistrantName}` : ''}\n\nPlease complete payment before ${deadlineStr}. After this local deadline, APCS will request invoice cancellation; seats remain held until Paper.id confirms payment or cancellation.`,
                 };
 
                 // Use PaperRepository directly (same pattern it already uses)
@@ -889,14 +910,23 @@ const markManualBookingPaid = async (bookingId, actor) => {
             throw new Error('Booking payment details need reconciliation.');
         }
 
-        const capacityId = booking.capacityReservation?.capacityId;
-        if (!capacityId) throw new Error('Booking capacity reservation is missing.');
-        const capacityRef = db.collection(CAPACITY_COLLECTION).doc(capacityId);
-        const capacitySnap = await transaction.get(capacityRef);
-        if (!capacitySnap.exists) throw new Error('Booking capacity reservation needs reconciliation.');
-        for (const [tier, quantity] of Object.entries(booking.capacityReservation.byTier || {})) {
-            if (Number(capacitySnap.data().reservedByTier?.[tier] || 0) < Number(quantity)) {
-                throw new Error(`Booking ${tier} capacity needs reconciliation.`);
+        if (booking.bookingType === 'documentation_only') {
+            if (!booking.registrantId || booking.seatingMode !== 'none' || booking.capacityReservation
+                || booking.tickets?.length !== 0 || booking.selectedSeatIds?.length || booking.orchestraSelectedSeatIds?.length
+                || booking.addOnIds?.length !== 1 || booking.addOnIds[0] !== 'documentation'
+                || !(booking.documentationAmount > 0) || booking.documentationAmount !== booking.totalAmount) {
+                throw new Error('Documentation order needs reconciliation.');
+            }
+        } else {
+            const capacityId = booking.capacityReservation?.capacityId;
+            if (!capacityId) throw new Error('Booking capacity reservation is missing.');
+            const capacityRef = db.collection(CAPACITY_COLLECTION).doc(capacityId);
+            const capacitySnap = await transaction.get(capacityRef);
+            if (!capacitySnap.exists) throw new Error('Booking capacity reservation needs reconciliation.');
+            for (const [tier, quantity] of Object.entries(booking.capacityReservation.byTier || {})) {
+                if (Number(capacitySnap.data().reservedByTier?.[tier] || 0) < Number(quantity)) {
+                    throw new Error(`Booking ${tier} capacity needs reconciliation.`);
+                }
             }
         }
 

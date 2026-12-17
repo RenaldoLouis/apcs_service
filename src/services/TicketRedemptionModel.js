@@ -35,6 +35,7 @@ const matchesClaimSession = (allowance, previousKey) => previousKey === allowanc
     (allowance.sessionOptional === true && previousKey === '');
 
 function allowancesFor(booking, event, assignment, performerCount = 0) {
+    if (booking.bookingType === 'documentation_only') return [];
     const main = { venue: booking.venue, venueName: booking.venueName ||
         (event.venues || []).find(venue => venue.id === booking.venue)?.label || booking.venue,
     date: booking.date, time: booking.session };
