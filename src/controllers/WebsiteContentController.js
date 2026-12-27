@@ -1,7 +1,21 @@
 const { db } = require('../configs/firebase-init');
 const { uploadSponsorImage } = require('../repositories/FirebaseRepository');
 const { createWebsiteContentService } = require('../services/WebsiteContent');
-const { uploadWebsiteImage } = require('../services/PublicMediaStorage');
+const { uploadWebsiteImage, uploadWebsiteVideo } = require('../services/PublicMediaStorage');
+
+const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
+
+async function coverVideo(req, res, next) {
+    try {
+        const buffer = req.body;
+        if (!req.is('video/mp4') || !Buffer.isBuffer(buffer) || buffer.length < 16 ||
+            buffer.toString('ascii', 4, 8) !== 'ftyp') {
+            throw new AppError('Choose a valid MP4 video.', 400);
+        }
+        const url = await uploadWebsiteVideo({ buffer, type: 'video/mp4', extension: 'mp4' });
+        res.set('Cache-Control', 'no-store').json({ url });
+    } catch (error) { next(error); }
+}
 
 const service = createWebsiteContentService({
     db,
@@ -21,5 +35,6 @@ module.exports = {
     adminContent: handle('adminContent'),
     update: handle('update'),
     image: handle('image', 'website'),
+    coverVideo,
     sponsorImage: handle('image', 'sponsor'),
 };

@@ -141,6 +141,8 @@ router.get('/website-content', WebsiteContentController.publicContent);
 router.get('/website-content/admin', requireTicketingAdmin, WebsiteContentController.adminContent);
 router.post('/website-content/admin', requireTicketingAdmin, WebsiteContentController.update);
 router.post('/website-content/admin/image', requireTicketingAdmin, WebsiteContentController.image);
+router.post('/website-content/admin/gallery-cover-video', requireTicketingAdmin,
+    express.raw({ type: 'video/mp4', limit: 25000000, inflate: false }), WebsiteContentController.coverVideo);
 router.post('/website-content/admin/sponsor-image', requireTicketingAdmin, WebsiteContentController.sponsorImage);
 
 const TicketSalesController = require('../controllers/TicketSalesController');

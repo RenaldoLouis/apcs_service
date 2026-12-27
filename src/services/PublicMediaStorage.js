@@ -40,6 +40,7 @@ function isVenueImageUrl(value) {
 
 module.exports = {
     uploadWebsiteImage: image => upload(WEBSITE_PREFIX, image),
+    uploadWebsiteVideo: video => upload(WEBSITE_PREFIX, video),
     uploadVenueImage: image => upload(VENUE_PREFIX, image),
     isVenueImageUrl,
 };

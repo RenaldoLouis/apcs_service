@@ -93,7 +93,7 @@ test('upload restricts size, MIME type and file signature before calling storage
 test('all admin content routes use whitelist middleware', () => {
     const routes = readFileSync(require.resolve('../src/routes/PaymentRoute'), 'utf8');
     assert.match(routes, /router\.get\('\/website-content', WebsiteContentController\.publicContent\)/);
-    for (const path of ['admin', 'admin/image']) {
+    for (const path of ['admin', 'admin/image', 'admin/sponsor-image', 'admin/gallery-cover-video']) {
         assert.ok(routes.includes(`'/website-content/${path}', requireTicketingAdmin,`));
     }
 });
