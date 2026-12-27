@@ -43,7 +43,7 @@ const fields = {
     loginSubtitle: 'localized',
     loginFormHeading: 'localized',
     loginFormSubtitle: 'localized',
-    galleryAlbums: 'albums', achieverSapphire: 'achievers', achieverDiamond: 'achievers',
+    galleryAlbums: 'albums', achieverSapphire: 'achievers', achieverDiamond: 'diamondAchievers',
     achieverAwardLinks: 'awardLinks', registrationDocuments: 'registrationDocs',
     aboutHero: 'image',
     aboutHeroLogo: 'image',
@@ -132,16 +132,18 @@ function validate(value, type, key) {
         if (!Array.isArray(value) || value.length > 35) throw invalid(key);
         return value.map((item, index) => text(item, `${key}.${index}`, 160));
     }
+    const achiever = { title: 'localized', city: 'shortText', country: 'shortText', events: 'events', image: 'image', link: 'link' };
     const rowSchemas = {
         albums: { id: 'shortText', year: 'shortText', label: 'localized', heading: 'localized', subtitle: 'localized',
             featuring: 'localized', image: 'image', video: 'url', hideVideo: 'boolean', photos: 'photos' },
         photos: { url: 'url', caption: 'localized' },
-        achievers: { title: 'localized', city: 'shortText', country: 'shortText', events: 'events', image: 'image', link: 'link' },
+        achievers: achiever,
+        diamondAchievers: { ...achiever, syncEvent: 'shortText', syncKey: 'shortText' },
         awardLinks: { group: 'shortText', label: 'localized', link: 'link' },
         registrationDocs: { category: 'shortText', rules: 'link', fees: 'link', showFees: 'boolean' },
     };
     if (own(rowSchemas, type)) {
-        const limits = { albums: 48, photos: 500, achievers: 500, awardLinks: 100, registrationDocs: 30 };
+        const limits = { albums: 48, photos: 500, achievers: 500, diamondAchievers: 500, awardLinks: 100, registrationDocs: 30 };
         if (!Array.isArray(value) || value.length > limits[type]) throw invalid(key);
         const rows = value.map((row, index) => checkedRecord(row, rowSchemas[type], `${key}.${index}`));
         const identity = type === 'albums' ? 'id' : type === 'registrationDocs' ? 'category' : null;

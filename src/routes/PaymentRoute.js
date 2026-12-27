@@ -138,6 +138,7 @@ router.post('/public-ticket/admin/redemption/attendance/mark-present', requireTi
 
 const WebsiteContentController = require('../controllers/WebsiteContentController');
 router.get('/website-content', WebsiteContentController.publicContent);
+router.post('/website-content/admin/diamond-preview', requireTicketingAdmin, WebsiteContentController.diamondPreview);
 router.get('/website-content/admin', requireTicketingAdmin, WebsiteContentController.adminContent);
 router.post('/website-content/admin', requireTicketingAdmin, WebsiteContentController.update);
 router.post('/website-content/admin/image', requireTicketingAdmin, WebsiteContentController.image);

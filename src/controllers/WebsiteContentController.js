@@ -3,6 +3,7 @@ const { uploadSponsorImage } = require('../repositories/FirebaseRepository');
 const { createWebsiteContentService } = require('../services/WebsiteContent');
 const { uploadWebsiteImage, uploadWebsiteVideo } = require('../services/PublicMediaStorage');
 
+const { previewDiamondAchievers } = require('../services/DiamondAchieverSync');
 const { AppError } = require('../middlewares/ErrorHandlerMiddleware');
 
 async function coverVideo(req, res, next) {
@@ -14,6 +15,12 @@ async function coverVideo(req, res, next) {
         }
         const url = await uploadWebsiteVideo({ buffer, type: 'video/mp4', extension: 'mp4' });
         res.set('Cache-Control', 'no-store').json({ url });
+    } catch (error) { next(error); }
+}
+
+async function diamondPreview(req, res, next) {
+    try {
+        res.set('Cache-Control', 'no-store').json(await previewDiamondAchievers(db, req.body?.eventId));
     } catch (error) { next(error); }
 }
 
@@ -36,5 +43,6 @@ module.exports = {
     update: handle('update'),
     image: handle('image', 'website'),
     coverVideo,
+    diamondPreview,
     sponsorImage: handle('image', 'sponsor'),
 };

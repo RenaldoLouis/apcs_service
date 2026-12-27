@@ -93,7 +93,7 @@ test('upload restricts size, MIME type and file signature before calling storage
 test('all admin content routes use whitelist middleware', () => {
     const routes = readFileSync(require.resolve('../src/routes/PaymentRoute'), 'utf8');
     assert.match(routes, /router\.get\('\/website-content', WebsiteContentController\.publicContent\)/);
-    for (const path of ['admin', 'admin/image', 'admin/sponsor-image', 'admin/gallery-cover-video']) {
+    for (const path of ['admin', 'admin/image', 'admin/sponsor-image', 'admin/gallery-cover-video', 'admin/diamond-preview']) {
         assert.ok(routes.includes(`'/website-content/${path}', requireTicketingAdmin,`));
     }
 });
@@ -185,4 +185,50 @@ test('rejects ambiguous albums, missing photo URLs and attempts to publish opera
     ]) {
         await assert.rejects(service.update({ action: 'publish', revision: 0, content }), { statusCode: 400 });
     }
+});
+
+test('Diamond sync projects finalized winners and keeps private submission data out', async () => {
+    const { previewDiamondAchievers } = require('../src/services/DiamondAchieverSync');
+    const eventId = 'APCS2026';
+    const registration = { eventId, finalAward: 'Diamond', averageScore: 95, videoPenaltyConfigRevision: 2,
+        performers: [{ fullName: 'Finalist', city: 'Jakarta', email: 'private@example.com' }],
+        videoPerformanceS3Link: 's3://private/submission.mp4', youtubeLink: 'https://youtu.be/example' };
+    const rows = {
+        Registrants2025: {
+            diamond: registration,
+            gold: { ...registration, finalAward: 'Gold' },
+            otherEvent: { ...registration, eventId: 'APCS2025' },
+            unfinished: registration,
+            outdated: { ...registration, videoPenaltyConfigRevision: 1 },
+            privateVideo: { ...registration, youtubeLink: undefined, performers: [{ firstName: 'Another', lastName: 'Finalist' }] },
+        },
+        JuryScores2025: {
+            first: { registrantId: 'diamond', isFinalized: true },
+            second: { registrantId: 'unfinished', isFinalized: false },
+            third: { registrantId: 'privateVideo', isFinalized: true },
+        },
+    };
+    const collection = (name, filters = []) => ({
+        doc: () => ({ get: async () => ({ exists: true, data: () => ({ videoPenaltyConfig: { revision: 2 } }) }) }),
+        where: (field, operator, value) => {
+            assert.equal(operator, '==');
+            return collection(name, [...filters, [field, value]]);
+        },
+        get: async () => ({ docs: Object.entries(rows[name]).filter(([, row]) =>
+            filters.every(([field, value]) => row[field] === value)).map(([id, row]) => ({ id, data: () => row })) }),
+    });
+    const db = { collection };
+    const result = await previewDiamondAchievers(db, eventId);
+    assert.deepEqual(result, await previewDiamondAchievers(db, eventId));
+    assert.equal(result.excludedRegistrations, 2);
+    assert.deepEqual(result.profiles.map(profile => profile.title.en), ['Another Finalist', 'Finalist']);
+    assert.equal(result.profiles[0].link, undefined);
+    assert.equal(result.profiles[1].link, registration.youtubeLink);
+    assert.ok(!JSON.stringify(result).includes('private'));
+    const { service } = setup();
+    const content = { achieverDiamond: result.profiles };
+    await service.update({ action: 'save', revision: 0, content });
+    assert.deepEqual(await service.publicContent(), { content: {} });
+    await service.update({ action: 'publish', revision: 1, content });
+    assert.deepEqual(await service.publicContent(), { content });
 });
